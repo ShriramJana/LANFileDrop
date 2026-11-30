@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# Partial downloads and local scratch output
+*.part
+downloads/
+
+# Benchmark inputs and per-run artefacts (results.csv and the charts are kept)
+bench/data/
+bench/out/
+
+# Editor / OS noise
+.DS_Store
+.idea/
+.vscode/

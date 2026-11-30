@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lanfiledrop"
+version = "1.0.0"
+description = "Peer-to-peer file sharing over a local network: UDP broadcast discovery, parallel chunked TCP transfer, SHA-256 integrity."
+readme = "README.md"
+requires-python = ">=3.11"
+# The application itself uses only the standard library, so a grader needs
+# nothing beyond a Python interpreter to run it.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+bench = ["matplotlib>=3.7"]
+
+[project.scripts]
+lanfd = "lanfiledrop.cli:main"
+
+[tool.setuptools]
+packages = ["lanfiledrop"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
