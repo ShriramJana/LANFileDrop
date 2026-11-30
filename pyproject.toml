@@ -25,3 +25,5 @@ packages = ["lanfiledrop"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+# Lets `pytest` import the package from a fresh clone without `pip install`.
+pythonpath = ["."]
