@@ -1,0 +1,15 @@
+# Keep the build context small: only the package, its metadata and the
+# container helper scripts are needed inside the image.
+.git
+.venv
+__pycache__
+*.egg-info
+.pytest_cache
+tests
+docs
+demo
+bench/data
+bench/out
+bench/*.png
+bench/*.csv
+bench/*.jsonl

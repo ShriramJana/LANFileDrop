@@ -1,0 +1,72 @@
+# Multi-peer test bed: a "LAN in a box".
+#
+# All services join one user-defined bridge network. Each container gets its
+# own IP on that network and broadcast frames reach every container, so peers
+# discover each other exactly as they would on a physical LAN, with no
+# addresses configured anywhere in this file.
+#
+# Quick use (from the repository root; bench/data/testfile.bin must exist,
+# see README):
+#
+#   docker compose -f docker/docker-compose.yml up -d --scale seeder=4
+#   docker compose -f docker/docker-compose.yml run --rm downloader
+#   docker compose -f docker/docker-compose.yml down
+#
+# Variables (all optional):
+#   LANFD_DATA          host directory holding testfile.bin   (default ../bench/data)
+#   LANFD_OUT           host directory for logs and downloads (default ../bench/out/manual)
+#   LANFD_UPLOAD_LIMIT  per-peer upload cap                    (default 10MB)
+#   LANFD_LOSS_PCT      packet loss percentage on every peer   (default 0)
+#   LANFD_CORRUPT_RATE  corruption probability of `badseeder`  (default 0.2)
+#   LANFD_DIE_AFTER     chunks `dyingseeder` serves before dying (default 25)
+
+name: lanfd
+
+x-peer: &peer
+  image: lanfiledrop:latest
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  networks: [lan]
+  # tc netem (packet-loss injection) needs permission to change the
+  # container's own network interface.
+  cap_add: [NET_ADMIN]
+  # A minimal init as PID 1 forwards signals, so `docker stop` is immediate.
+  init: true
+  environment:
+    LANFD_LOSS_PCT: ${LANFD_LOSS_PCT:-0}
+    LANFD_LOG_DIR: /out/logs
+  volumes:
+    - ${LANFD_DATA:-../bench/data}:/data:ro
+    - ${LANFD_OUT:-../bench/out/manual}:/out
+
+services:
+  # A well-behaved source. Scale it: `--scale seeder=4`.
+  seeder:
+    <<: *peer
+    command: ["seed", "/data/testfile.bin", "--upload-limit", "${LANFD_UPLOAD_LIMIT:-10MB}"]
+
+  # A source that corrupts a fraction of the chunks it serves (integrity demo).
+  badseeder:
+    <<: *peer
+    profiles: [corrupt]
+    command: ["seed", "/data/testfile.bin", "--upload-limit", "${LANFD_UPLOAD_LIMIT:-10MB}",
+              "--corrupt-rate", "${LANFD_CORRUPT_RATE:-0.2}"]
+
+  # A source that crashes after serving a fixed number of chunks (robustness demo).
+  dyingseeder:
+    <<: *peer
+    profiles: [kill]
+    command: ["seed", "/data/testfile.bin", "--upload-limit", "${LANFD_UPLOAD_LIMIT:-10MB}",
+              "--die-after", "${LANFD_DIE_AFTER:-25}"]
+
+  # Started on demand with `docker compose run --rm downloader [lanfd args...]`.
+  downloader:
+    <<: *peer
+    profiles: [download]
+    command: ["get", "testfile.bin", "--out", "/tmp/download", "--exit-when-done",
+              "--upload-limit", "${LANFD_UPLOAD_LIMIT:-10MB}"]
+
+networks:
+  lan:
+    driver: bridge
