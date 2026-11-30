@@ -85,10 +85,12 @@ class Scenario:
 
     @property
     def total_seeders(self) -> int:
+        """Healthy plus faulty seeders."""
         return self.seeders + self.bad_seeders + self.dying_seeders
 
     @property
     def label(self) -> str:
+        """Short description used in progress output."""
         return f"{self.name} seeders={self.total_seeders} loss={self.loss_pct}%"
 
 
@@ -117,6 +119,7 @@ def compose(args: list[str], env: dict[str, str], **kwargs) -> subprocess.Comple
 
 
 def tear_down(env: dict[str, str]) -> None:
+    """Remove every container (in all profiles) and the network of the benchmark project."""
     # -t 2: peers handle SIGTERM promptly; do not wait the default 10 s for
     # containers that are being discarded anyway.
     compose(["--profile", "*", "down", "--remove-orphans", "-t", "2"], env,
@@ -124,6 +127,7 @@ def tear_down(env: dict[str, str]) -> None:
 
 
 def sha256_file(path: Path) -> str:
+    """SHA-256 of a file as hex, read in 1 MiB blocks so a large file never has to fit in memory."""
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
         while block := fh.read(MIB):
@@ -148,6 +152,7 @@ def ensure_test_file(size_mb: int) -> str:
 
 
 def read_events(path: Path) -> list[dict]:
+    """Load a JSON-lines event log, skipping lines that do not parse."""
     events = []
     with open(path, encoding="utf-8") as fh:
         for line in fh:
@@ -282,6 +287,7 @@ def discovery_rows(scn: Scenario, run_no: int) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def append_rows(rows: list[dict]) -> None:
+    """Append rows to results.csv, writing the header first if the file is new."""
     new_file = not RESULTS.exists()
     with open(RESULTS, "a", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=FIELDS)
@@ -307,6 +313,7 @@ def print_summary(rows: list[dict]) -> None:
 
 
 def main() -> int:
+    """Parse arguments, run the selected scenarios, then write and summarise the results."""
     parser = argparse.ArgumentParser(description="Run the LAN File Drop evaluation scenarios in Docker.")
     parser.add_argument("--scenarios", default="E1,E2,E3,E4,E5",
                         help="comma-separated subset of E1,E2,E3,E4,E5 (E6 is derived from E1)")

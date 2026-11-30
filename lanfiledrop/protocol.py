@@ -265,6 +265,7 @@ def msg_hello_ack(peer_id: str) -> dict[str, Any]:
 
 
 def msg_manifest_req(file_id: str) -> dict[str, Any]:
+    """Ask for the manifest of ``file_id``."""
     return {"type": MANIFEST_REQ, "file_id": file_id}
 
 
@@ -274,6 +275,7 @@ def msg_manifest(file_id: str) -> dict[str, Any]:
 
 
 def msg_bitfield_req(file_id: str) -> dict[str, Any]:
+    """Ask which chunks of ``file_id`` the server holds; also subscribes to its HAVE pushes."""
     return {"type": BITFIELD_REQ, "file_id": file_id}
 
 
@@ -284,6 +286,7 @@ def msg_bitfield(file_id: str, chunks_total: int) -> dict[str, Any]:
 
 
 def msg_chunk_req(file_id: str, index: int) -> dict[str, Any]:
+    """Ask for chunk ``index`` of ``file_id``."""
     return {"type": CHUNK_REQ, "file_id": file_id, "index": index}
 
 
@@ -293,6 +296,7 @@ def msg_chunk(file_id: str, index: int) -> dict[str, Any]:
 
 
 def msg_have(file_id: str, index: int) -> dict[str, Any]:
+    """Unsolicited notice that the sender now holds chunk ``index``."""
     return {"type": HAVE, "file_id": file_id, "index": index}
 
 

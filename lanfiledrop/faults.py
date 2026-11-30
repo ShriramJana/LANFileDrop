@@ -24,6 +24,7 @@ from typing import Callable
 
 
 def _hard_exit() -> None:
+    """Terminate the process immediately, without any cleanup."""
     # os._exit skips all cleanup (no socket shutdown, no atexit handlers), so
     # remote peers observe exactly what they would if the machine lost power
     # or the process was SIGKILLed. sys.exit would close connections politely

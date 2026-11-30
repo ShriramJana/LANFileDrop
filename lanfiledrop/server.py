@@ -58,6 +58,7 @@ class _ClientConn:
     __slots__ = ("writer", "write_lock", "peer_id", "subscriptions", "task")
 
     def __init__(self, writer: asyncio.StreamWriter):
+        """Wrap a freshly accepted connection; ``peer_id`` is filled in by the handshake."""
         self.writer = writer
         self.write_lock = asyncio.Lock()
         self.peer_id = "?"
@@ -93,6 +94,14 @@ class TransferServer:
         events: EventLog | None = None,
         max_connections: int = MAX_CONNECTIONS,
     ):
+        """Args:
+            peer_id: Our id, sent in HELLO_ACK.
+            files: The peer's shared-file registry (``file_id -> ChunkStore``).
+            limiter: Upload cap shared by all connections; None for unlimited.
+            faults: Fault injector; inert by default.
+            events: Event log for ``chunk_served`` records.
+            max_connections: Clients served at once; others receive ``ERROR BUSY``.
+        """
         self.peer_id = peer_id
         self.port = 0
         self._files = files
@@ -166,6 +175,7 @@ class TransferServer:
                 task.add_done_callback(self._push_tasks.discard)
 
     async def _push(self, conn: _ClientConn, header: dict[str, Any]) -> None:
+        """Send one unsolicited message, ignoring a connection that has gone away."""
         try:
             await self._send(conn, header)
         except (ConnectionError, OSError):
@@ -242,6 +252,7 @@ class TransferServer:
             await self._serve_chunk(conn, store, file_id, P.require_int(header, "index"))
 
     async def _serve_chunk(self, conn: _ClientConn, store: ChunkStore, file_id: str, index: int) -> None:
+        """Answer one CHUNK_REQ with the verified chunk, or with an ERROR if it is unavailable."""
         if index >= store.manifest.num_chunks:
             await self._send(conn, P.msg_error(P.ERR_BAD_REQUEST, "index out of range", P.CHUNK_REQ, file_id, index))
             return

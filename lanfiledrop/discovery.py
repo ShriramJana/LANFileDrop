@@ -159,6 +159,7 @@ class DiscoveryService(asyncio.DatagramProtocol):
     # -- sending ----------------------------------------------------------------
 
     def _send(self, message: dict[str, Any]) -> None:
+        """Broadcast one message. Failures are logged, never raised."""
         if self._transport is None:
             return
         try:
@@ -177,10 +178,12 @@ class DiscoveryService(asyncio.DatagramProtocol):
         ``lanfd peers`` before it has anything to offer.
         """
         def new_message() -> dict[str, Any]:
+            """An ANNOUNCE with an empty file list."""
             return {"v": DISCOVERY_VERSION, "type": "ANNOUNCE", "peer_id": self.peer_id,
                     "tcp_port": self._tcp_port, "files": []}
 
         def encoded_len(message: dict[str, Any]) -> int:
+            """Size of the message as it would appear on the wire."""
             return len(json.dumps(message, separators=(",", ":")).encode("utf-8"))
 
         messages = [new_message()]
@@ -199,11 +202,13 @@ class DiscoveryService(asyncio.DatagramProtocol):
             self._send(message)
 
     async def _announce_loop(self) -> None:
+        """Broadcast ANNOUNCE every ``ANNOUNCE_INTERVAL`` seconds, starting immediately."""
         while True:
             self.send_announce()
             await asyncio.sleep(ANNOUNCE_INTERVAL)
 
     async def _sweep_loop(self) -> None:
+        """Expire stale table entries once per ``SWEEP_INTERVAL``."""
         while True:
             await asyncio.sleep(SWEEP_INTERVAL)
             for peer_id in self._table.expire():
@@ -221,6 +226,7 @@ class DiscoveryService(asyncio.DatagramProtocol):
             logger.debug("dropping bad discovery datagram from %s", addr[0], exc_info=True)
 
     def _handle(self, data: bytes, addr: tuple[str, int]) -> None:
+        """Validate and act on one datagram. May raise on malformed input; the caller catches."""
         message = json.loads(data.decode("utf-8"))
         if not isinstance(message, dict) or message.get("v") != DISCOVERY_VERSION:
             logger.debug("ignoring datagram with unknown version from %s", addr[0])
@@ -251,4 +257,5 @@ class DiscoveryService(asyncio.DatagramProtocol):
                 )
 
     def error_received(self, exc: Exception) -> None:
+        """asyncio callback for errors reported on the socket; logged and otherwise ignored."""
         logger.debug("discovery socket error: %s", exc)

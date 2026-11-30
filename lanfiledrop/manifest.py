@@ -78,6 +78,7 @@ class Manifest:
 
     @property
     def num_chunks(self) -> int:
+        """Number of chunks in the file (0 for an empty file)."""
         return len(self.hashes)
 
     def chunk_len(self, index: int) -> int:
@@ -108,6 +109,7 @@ class Manifest:
     # every downloader, so it is worth encoding and hashing only once.
     @cached_property
     def _canonical(self) -> bytes:
+        """The canonical encoding, computed once per manifest."""
         obj = {
             "v": MANIFEST_VERSION,
             "name": self.name,
@@ -196,6 +198,7 @@ class Manifest:
 
 
 def _is_lower_hex(text: str) -> bool:
+    """True if every character is a lowercase hexadecimal digit."""
     return all(c in "0123456789abcdef" for c in text)
 
 

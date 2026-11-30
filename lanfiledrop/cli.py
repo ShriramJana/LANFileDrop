@@ -59,6 +59,7 @@ def parse_size(text: str) -> int:
 
 
 def _chunk_size(text: str) -> int:
+    """argparse type: a size no larger than the protocol's maximum chunk."""
     value = parse_size(text)
     if value > MAX_PAYLOAD_LEN:
         raise argparse.ArgumentTypeError(f"chunk size may not exceed {format_size(MAX_PAYLOAD_LEN)}")
@@ -66,6 +67,7 @@ def _chunk_size(text: str) -> int:
 
 
 def _port(text: str) -> int:
+    """argparse type: a port number; 0 means "any free port"."""
     try:
         value = int(text)
     except ValueError:
@@ -76,6 +78,7 @@ def _port(text: str) -> int:
 
 
 def _rate(text: str) -> float:
+    """argparse type: a probability between 0 and 1."""
     try:
         value = float(text)
     except ValueError:
@@ -86,6 +89,7 @@ def _rate(text: str) -> float:
 
 
 def _positive_int(text: str) -> int:
+    """argparse type: an integer of at least 1."""
     try:
         value = int(text)
     except ValueError:
@@ -117,6 +121,7 @@ def _add_global_flags(parser: argparse.ArgumentParser, *, on_subcommand: bool) -
     would overwrite a value the user supplied before the command name.
     """
     def default(value: Any) -> Any:
+        """The real default on the top-level parser, SUPPRESS on a sub-parser."""
         return argparse.SUPPRESS if on_subcommand else value
 
     group = parser.add_argument_group("global options")
@@ -193,6 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------------------
 
 def _config_from(args: argparse.Namespace) -> PeerConfig:
+    """Build the peer configuration from parsed ``seed`` / ``get`` arguments."""
     return PeerConfig(
         tcp_port=args.port,
         disc_port=args.disc_port,
@@ -245,10 +251,12 @@ class ProgressPrinter:
     """
 
     def __init__(self) -> None:
+        """Detect once whether stdout is a terminal."""
         self._tty = sys.stdout.isatty()
         self._last_plain = 0.0
 
     def __call__(self, p: DownloadProgress) -> None:
+        """Progress callback: draw one snapshot."""
         percent = 100.0 * p.chunks_done / p.chunks_total if p.chunks_total else 100.0
         sources = " ".join(f"{pid}:{count}" for pid, count in sorted(p.chunks_by_peer.items()))
         line = (f"{p.name}  {percent:5.1f}%  {p.chunks_done}/{p.chunks_total} chunks  "
@@ -262,12 +270,14 @@ class ProgressPrinter:
             print(line, flush=True)
 
     def finish(self) -> None:
+        """End the in-place progress line so later output starts on a fresh line."""
         if self._tty:
             sys.stdout.write("\n")
             sys.stdout.flush()
 
 
 def _print_result(result: DownloadResult) -> None:
+    """Print the end-of-download summary, including how many chunks each peer supplied."""
     print(f"Done: {result.path}")
     print(f"  {format_size(result.size)} in {result.seconds:.2f} s ({result.mb_per_s:.1f} MB/s), "
           f"SHA-256 verified, {result.bad_chunks} corrupt chunk(s) detected and re-fetched")
@@ -280,6 +290,7 @@ def _print_result(result: DownloadResult) -> None:
 # ---------------------------------------------------------------------------
 
 async def _cmd_seed(args: argparse.Namespace) -> int:
+    """``lanfd seed``: share one file until interrupted. Returns the exit status."""
     if not os.path.isfile(args.path):
         print(f"lanfd: {args.path}: not a file", file=sys.stderr)
         return 1
@@ -296,6 +307,9 @@ async def _cmd_seed(args: argparse.Namespace) -> int:
 
 
 async def _cmd_get(args: argparse.Namespace) -> int:
+    """``lanfd get``: download a file, report the outcome, then keep seeding unless
+    ``--exit-when-done`` was given. Returns the exit status.
+    """
     stop = _install_stop_event()
     progress = ProgressPrinter()
     async with Peer(_config_from(args), events=EventLog(args.log)) as peer:
@@ -325,6 +339,7 @@ async def _cmd_get(args: argparse.Namespace) -> int:
 
 
 async def _cmd_peers(args: argparse.Namespace) -> int:
+    """``lanfd peers``: listen for ``--wait`` seconds and print the peers and files heard."""
     table = PeerTable()
     # announce=False: observe the LAN without appearing in other peers' tables.
     discovery = DiscoveryService("observer", table, bcast_addr=args.bcast_addr, port=args.disc_port,

@@ -66,6 +66,11 @@ class EventLog:
     """
 
     def __init__(self, path: str | None = None, peer_id: str = "", keep: bool = False):
+        """Args:
+            path: File to append events to, or None to write no file.
+            peer_id: Recorded in every event as ``peer``.
+            keep: Also retain every record in ``records`` (used by tests).
+        """
         self.peer_id = peer_id
         self.records: list[dict[str, Any]] = []
         self._keep = keep

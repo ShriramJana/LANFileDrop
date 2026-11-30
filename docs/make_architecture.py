@@ -125,6 +125,7 @@ def draw_peer(ax):
 
 
 def main() -> None:
+    """Compose both halves and the colour key, then write the PNG."""
     fig, ax = plt.subplots(figsize=(14, 10))
     ax.set_xlim(0, 14)
     ax.set_ylim(0, 10)

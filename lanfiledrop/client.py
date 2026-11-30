@@ -44,6 +44,7 @@ class RemoteError(Exception):
     """The remote peer answered a request with an ERROR message."""
 
     def __init__(self, code: str, msg: str):
+        """Keep ``code`` as an attribute so callers can branch on it (e.g. ``NO_CHUNK``)."""
         super().__init__(f"{code}: {msg}")
         self.code = code
         self.msg = msg
@@ -232,6 +233,7 @@ class PeerConnection:
     # -- receiving ----------------------------------------------------------------
 
     def _touch(self) -> None:
+        """Record that bytes just arrived and notify the activity callback."""
         self.last_activity = time.monotonic()
         if self._on_activity is not None:
             self._on_activity()
@@ -250,6 +252,11 @@ class PeerConnection:
             self.abort(exc)
 
     def _route(self, header: dict[str, Any], payload: bytes) -> None:
+        """Deliver one received frame to the request that awaits it, or to the HAVE callback.
+
+        Raises:
+            ProtocolError: a message type a server must never send, or missing fields.
+        """
         mtype = header["type"]
         if mtype == P.HAVE:
             if self._on_have is not None:

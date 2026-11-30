@@ -68,6 +68,9 @@ class ChunkStore:
     """
 
     def __init__(self, manifest: Manifest, path: str, have: Bitfield, writable: bool):
+        """Open ``path`` for chunk I/O. Use ``for_seeding`` or ``for_download`` instead of
+        calling this directly; they establish the correct initial bitfield.
+        """
         self.manifest = manifest
         self.path = path
         self.have = have
@@ -127,10 +130,12 @@ class ChunkStore:
 
     @property
     def file_id(self) -> str:
+        """The file's identity (hash of its manifest), under which the store is shared."""
         return self.manifest.file_id
 
     @property
     def complete(self) -> bool:
+        """True when every chunk is present and verified."""
         return self.have.is_complete()
 
     # -- blocking primitives (run in worker threads) --------------------------
@@ -147,6 +152,7 @@ class ChunkStore:
             return os.read(self._fd, length)
 
     def _write_at(self, index: int, data: bytes) -> None:
+        """Write ``data`` at the offset of chunk ``index``. The caller must already have verified it."""
         offset = self.manifest.chunk_offset(index)
         if self._fd is None:
             raise OSError("chunk store is closed")
@@ -158,12 +164,14 @@ class ChunkStore:
             os.write(self._fd, data)
 
     def _read_verified(self, index: int) -> bytes:
+        """Read chunk ``index`` and check it against the manifest (runs in a worker thread)."""
         data = self._read_at(index)
         if not self.manifest.verify_chunk(index, data):
             raise ChunkHashError(f"chunk {index} on disk no longer matches the manifest")
         return data
 
     def _verify_and_write(self, index: int, data: bytes) -> None:
+        """Hash ``data`` and write it only if the hash matches (runs in a worker thread)."""
         # Hash before write: a corrupted chunk must never become servable, or
         # corruption would spread through the swarm.
         if not self.manifest.verify_chunk(index, data):
@@ -237,6 +245,7 @@ class ChunkStore:
             return self.path  # seeding store or already finalized
 
         def verify_all() -> int | None:
+            """Re-read every chunk; return the index of the first that fails, or None."""
             for index in range(self.manifest.num_chunks):
                 if not self.manifest.verify_chunk(index, self._read_at(index)):
                     return index

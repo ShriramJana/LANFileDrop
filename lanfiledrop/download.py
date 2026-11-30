@@ -290,6 +290,7 @@ class Download:
         self._changed = asyncio.Event()
 
     async def _wait_change(self, event: asyncio.Event, timeout: float) -> None:
+        """Sleep until ``event`` is set or ``timeout`` elapses, whichever comes first."""
         try:
             await asyncio.wait_for(event.wait(), timeout)
         except asyncio.TimeoutError:
@@ -321,6 +322,7 @@ class Download:
         self._report_progress()
 
     def _report_progress(self) -> None:
+        """Send a progress snapshot to the callback, if one was given."""
         if self._on_progress is None or self._manifest is None or self._sched is None:
             return
         done = self._sched.done.count()
@@ -430,6 +432,7 @@ class Download:
             await conn.close()
 
     def _on_have(self, pid: str, file_id: str, index: int) -> None:
+        """HAVE from ``pid``: record that it now holds chunk ``index`` of our file."""
         if file_id == self._file_id and self._sched is not None:
             self._sched.peer_have(pid, index)
             self._notify()  # an idle slot may now have something to request
@@ -487,6 +490,7 @@ class Download:
             self._notify()
 
     async def _close_all_peers(self) -> None:
+        """Cancel every peer worker and wait until its connection is closed."""
         tasks = list(self._peer_tasks.values())
         for task in tasks:
             task.cancel()

@@ -175,6 +175,7 @@ class DownloadScheduler:
 
     @property
     def finished(self) -> bool:
+        """True once every chunk is verified and stored."""
         return self.done.is_complete()
 
     @property
@@ -183,9 +184,11 @@ class DownloadScheduler:
         return self.num_chunks - self.done.count()
 
     def is_live(self, peer_id: str) -> bool:
+        """True if the peer is connected and has not been dropped."""
         return peer_id in self.peer_has
 
     def live_peers(self) -> list[str]:
+        """IDs of the peers currently usable as sources."""
         return list(self.peer_has)
 
     def can_progress(self) -> bool:
@@ -199,6 +202,7 @@ class DownloadScheduler:
         return any(self._obtainable(index, peer) for index in self._pending for peer in self.peer_has)
 
     def _obtainable(self, index: int, peer_id: str) -> bool:
+        """True if ``peer_id`` holds ``index`` and has not already sent a corrupt copy of it."""
         return self.peer_has[peer_id].has(index) and peer_id not in self.excluded.get(index, ())
 
     # ------------------------------------------------------------------
@@ -285,6 +289,7 @@ class DownloadScheduler:
         return self._rng.choice(candidates)
 
     def _endgame_choice(self, peer_id: str) -> int | None:
+        """Step 3: an in-flight chunk to duplicate on ``peer_id``, or None if endgame does not apply."""
         if self.remaining >= ENDGAME_THRESHOLD:
             return None
         duplicable = [

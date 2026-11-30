@@ -151,6 +151,7 @@ class Peer:
             await self._discovery.start()
 
     async def _bind_server(self) -> int:
+        """Bind the transfer port as ``PeerConfig.tcp_port`` directs; returns the bound port."""
         requested = self.config.tcp_port
         if requested is not None:
             return await self._server.start(self.config.host, requested)
@@ -183,10 +184,12 @@ class Peer:
         self._server.abort()
 
     async def __aenter__(self) -> "Peer":
+        """Start the peer on entering ``async with``."""
         await self.start()
         return self
 
     async def __aexit__(self, *exc_info: Any) -> None:
+        """Stop the peer on leaving ``async with``, whether or not an error occurred."""
         await self.stop()
 
     # -- sharing ----------------------------------------------------------------

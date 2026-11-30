@@ -86,6 +86,10 @@ class PeerTable:
     """
 
     def __init__(self, ttl: float = PEER_TTL, clock: Callable[[], float] = time.monotonic):
+        """Args:
+            ttl: Seconds without an ANNOUNCE before an entry expires.
+            clock: Monotonic time source.
+        """
         self._ttl = ttl
         self._clock = clock
         self._peers: dict[str, PeerInfo] = {}
@@ -146,6 +150,7 @@ class PeerTable:
         return list(self._peers.values())
 
     def get(self, peer_id: str) -> PeerInfo | None:
+        """The entry for ``peer_id``, or None if it is unknown or has expired."""
         return self._peers.get(peer_id)
 
     def peers_with(self, file_id: str) -> list[PeerInfo]:

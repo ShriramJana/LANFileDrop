@@ -59,6 +59,7 @@ class TokenBucket:
         self._lock = asyncio.Lock()
 
     def _refill(self) -> None:
+        """Credit the tokens earned since the last call, capped at ``burst``."""
         now = self._clock()
         self._tokens = min(self.burst, self._tokens + (now - self._last) * self.rate)
         self._last = now

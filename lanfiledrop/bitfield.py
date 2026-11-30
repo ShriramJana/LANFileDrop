@@ -36,6 +36,7 @@ class Bitfield:
     __slots__ = ("_n", "_bits")
 
     def __init__(self, n: int):
+        """Create an empty bitfield for ``n`` chunks. Raises ValueError if ``n`` is negative."""
         if n < 0:
             raise ValueError("bitfield size must be non-negative")
         self._n = n
@@ -72,6 +73,7 @@ class Bitfield:
         return bf
 
     def _check(self, i: int) -> None:
+        """Raise IndexError unless ``0 <= i < n``; a silent wrap-around would mark the wrong chunk."""
         if not 0 <= i < self._n:
             raise IndexError(f"chunk index {i} out of range 0..{self._n - 1}")
 
@@ -108,10 +110,13 @@ class Bitfield:
         return bytes(self._bits)
 
     def __len__(self) -> int:
+        """Number of chunks the bitfield covers (not the number present)."""
         return self._n
 
     def __eq__(self, other: object) -> bool:
+        """Equal when both cover the same number of chunks and hold the same ones."""
         return isinstance(other, Bitfield) and self._n == other._n and self._bits == other._bits
 
     def __repr__(self) -> str:
+        """Debug form, e.g. ``Bitfield(12/200)``."""
         return f"Bitfield({self.count()}/{self._n})"

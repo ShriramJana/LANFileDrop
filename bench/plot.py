@@ -121,6 +121,7 @@ def bar_chart(ax, labels: list[str], values: list[float], unit: str = " s") -> N
 
 
 def save(fig, path: Path) -> None:
+    """Apply a tight layout, write the figure as a PNG on a white background, and release it."""
     fig.tight_layout()
     fig.savefig(path, facecolor="white")
     plt.close(fig)
@@ -233,6 +234,7 @@ def plot_timeline(log_path: Path, out: Path) -> bool:
 
 
 def main() -> int:
+    """Parse arguments, draw every chart the data allows, and report any that were skipped."""
     parser = argparse.ArgumentParser(description="Plot LAN File Drop benchmark results.")
     parser.add_argument("--results", type=Path, default=BENCH / "results.csv")
     parser.add_argument("--timeline", type=Path, default=BENCH / "timeline_kill.jsonl")
