@@ -138,23 +138,29 @@ class PeerConnection:
         self._touch()
         self._reader_task = asyncio.create_task(self._read_loop())
 
-    async def close(self) -> None:
-        """Close the connection and fail anything still pending."""
-        self._shutdown(P.ConnectionClosed("connection closed locally"))
-        if self._reader_task is not None:
-            self._reader_task.cancel()
-            await asyncio.gather(self._reader_task, return_exceptions=True)
-            self._reader_task = None
+    def abort(self, exc: BaseException | None = None) -> None:
+        """Synchronously mark the connection closed and fail everything pending.
 
-    def _shutdown(self, exc: BaseException) -> None:
-        """Mark closed, close the socket, and fail all pending requests with ``exc``."""
+        Usable from non-async code (callbacks, the download watchdog). The
+        reader task ends by itself once the socket is closed; ``close``
+        additionally waits for it.
+        """
         self.closed = True
         if self._writer is not None:
             self._writer.close()
         pending, self._pending = self._pending, {}
+        error = exc or P.ConnectionClosed("connection closed locally")
         for future in pending.values():
             if not future.done():
-                future.set_exception(exc)
+                future.set_exception(error)
+
+    async def close(self) -> None:
+        """Close the connection, fail anything still pending, and reap the reader task."""
+        self.abort()
+        if self._reader_task is not None:
+            self._reader_task.cancel()
+            await asyncio.gather(self._reader_task, return_exceptions=True)
+            self._reader_task = None
 
     # -- requests ---------------------------------------------------------------
 
@@ -241,7 +247,7 @@ class PeerConnection:
         except (ConnectionError, OSError, P.ProtocolError) as exc:
             # A protocol error is handled like a broken connection: once the
             # framing is suspect, nothing further from this peer is usable.
-            self._shutdown(exc)
+            self.abort(exc)
 
     def _route(self, header: dict[str, Any], payload: bytes) -> None:
         mtype = header["type"]
