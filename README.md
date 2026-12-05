@@ -69,8 +69,8 @@ python -m lanfiledrop seed path/to/some/file.zip
 
 ```
 Seeding file.zip (30.0 MB, 30 chunks)
-  file_id: fcf44584fd1710c3c136e5540e86327d24c0186b897db5fbbadc6785d3e195ea
-  peer_id: 8ec03aff   TCP port: 50001
+  file_id: dbb506c27f2f4da646705cd814566f0d4b04958fd0ee11a7acd954169dd95dec
+  peer_id: c1e1ee51   TCP port: 50001
 Press Ctrl-C to stop.
 ```
 
@@ -82,9 +82,10 @@ python -m lanfiledrop get file.zip --out downloads
 ```
 
 ```
-file.zip  100.0%  30/30 chunks   20.6 MB/s  bad 0  | 8ec03aff:15 ab3a15ff:15
+file.zip  100.0%  30/30 chunks  892.2 MB/s  bad 0  | c1e1ee51:30
 Done: downloads/file.zip
-  30.0 MB in 1.55 s (20.0 MB/s), SHA-256 verified, 0 corrupt chunk(s) detected and re-fetched
+  30.0 MB in 0.14 s (364.6 MB/s), SHA-256 verified, 0 corrupt chunk(s) detected and re-fetched
+     30 chunks from c1e1ee51
 ```
 
 The numbers after `|` show how many chunks each source peer supplied. After the download the
@@ -186,14 +187,14 @@ See the next section. To stop the demo topology: `compose --profile '*' down`.
 
 ## 6. Tests and benchmarks
 
-**Tests** (about 10 seconds, no Docker needed):
+**Tests** (about 15 seconds, no Docker needed):
 
 ```
 pip install pytest
 python -m pytest
 ```
 
-There are 165 tests: unit tests for the frame codec, manifest, bitfield, scheduler, peer table,
+There are 173 tests: unit tests for the frame codec, manifest, bitfield, scheduler, peer table,
 rate limiter and fault injector, plus integration tests that run several complete peers in one
 process over localhost TCP (multi-seeder download, a corrupting seeder, a seeder dying
 mid-transfer, an unresponsive peer, partial seeding, resume).
@@ -311,17 +312,17 @@ PRD.md            Project requirements
 ## 10. Evaluation results
 
 Measured with `bench/run_bench.py` on Docker Desktop (Apple Silicon, 10 cores): 200 MB random
-file, 1 MiB chunks, every peer's upload capped at 10 MB/s, median of 3 runs. All 51 result rows
+file, 1 MiB chunks, every peer's upload capped at 10 MB/s, median of 3 runs. All 42 downloads
 passed independent SHA-256 verification.
 
 | ID | Scenario | Result |
 |---|---|---|
-| E1 | 1 / 2 / 4 seeders | 20.2 s / 10.3 s / 5.2 s. Four seeders are **3.86x** faster than one. |
-| E2 | 4 seeders, 0% / 1% / 5% packet loss | 5.3 s / 5.5 s / 11.0 s. Slower as TCP retransmits, always complete and verified. |
-| E3 | 4 seeders, one corrupting 20% of chunks | 6.5 s. 3 corrupt chunks detected in each run, the faulty peer dropped at its third, output identical. |
-| E4 | 4 seeders, one killed about halfway (after serving 25 chunks) | 6.1 s, complete and verified. About 0.9 s slower than with four healthy seeders, in line with losing a quarter of the capacity for the second half. |
-| E5 | 1 seeder, 3 downloaders started together | All three finish in **23.9 s** by trading chunks, against 60.2 s when each may use only the seeder (and 20 s for a single downloader alone). |
-| E6 | Discovery latency | First peer seen 0.5 to 0.9 ms after the downloader's discovery socket opens, thanks to `DISCOVER`. Without it the worst case is one announce interval (2 s). |
+| E1 | 1 / 2 / 4 seeders | 20.3 s / 10.4 s / 5.2 s. Four seeders are **3.86x** faster than one. |
+| E2 | 4 seeders, 0% / 1% / 5% packet loss | 5.2 s / 5.4 s / 12.8 s. Slower as TCP retransmits, always complete and verified. |
+| E3 | 4 seeders, one corrupting 20% of chunks | 6.6 s. 3 corrupt chunks detected in each run, the faulty peer dropped at its third, output identical. |
+| E4 | 4 seeders, one killed about halfway (after serving 25 chunks) | 6.2 s, complete and verified. About 1 s slower than with four healthy seeders, in line with losing a quarter of the capacity for the second half. |
+| E5 | 1 seeder, 3 downloaders started together | All three finish in **23.0 s** by trading chunks, against 60.2 s when each may use only the seeder (and 20 s for a single downloader alone). |
+| E6 | Discovery latency | First peer seen 0.5 to 3.1 ms after the downloader's discovery socket opens, thanks to `DISCOVER`. Without it the worst case is one announce interval (2 s). |
 
 ![Speedup](bench/speedup.png)
 ![Packet loss](bench/loss.png)
@@ -330,9 +331,10 @@ passed independent SHA-256 verification.
 
 ## 11. Design notes and limitations
 
-* **Timeouts measure silence.** A chunk request is abandoned after 5 seconds in which *no bytes*
-  arrive on its connection, not 5 seconds after it was sent. Requests queued behind a large chunk
-  on a rate-limited link are therefore not mistaken for a dead peer.
+* **Timeouts measure silence.** A chunk request is abandoned after 5 seconds in which *no
+  response data* arrives on its connection, not 5 seconds after it was sent. Requests queued behind
+  a large chunk on a rate-limited link are therefore not mistaken for a dead peer. Unsolicited
+  `HAVE` messages do not count, so a peer cannot stay alive by announcing without serving.
 * **Resume re-hashes.** An interrupted download leaves `<name>.part`. On restart every chunk in
   it is hashed again and only verified chunks are kept, so no saved state has to be trusted.
 * **Rarest-first is the default** piece selection (`--policy random` selects the simpler

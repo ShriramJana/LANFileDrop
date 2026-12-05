@@ -187,7 +187,8 @@ def wait_for_seeders(log_dir: Path, expected: int, timeout: float = 120.0) -> No
 # One run
 # ---------------------------------------------------------------------------
 
-def run_once(scn: Scenario, run_no: int, source_hash: str, upload_limit: str, keep: bool) -> list[dict]:
+def run_once(scn: Scenario, run_no: int, source_hash: str, upload_limit: str, keep: bool,
+             size_mb: int) -> list[dict]:
     """Execute one repetition of a scenario and return its CSV rows."""
     run_dir = OUT_DIR / f"{scn.name}_s{scn.total_seeders}_l{scn.loss_pct}" / f"run{run_no}"
     shutil.rmtree(run_dir, ignore_errors=True)
@@ -197,6 +198,11 @@ def run_once(scn: Scenario, run_no: int, source_hash: str, upload_limit: str, ke
         "LANFD_OUT": str(run_dir),
         "LANFD_UPLOAD_LIMIT": upload_limit,
         "LANFD_LOSS_PCT": str(scn.loss_pct),
+        # The dying seeder should fail about halfway through the download.
+        # With 1 MiB chunks the file has size_mb chunks, each seeder supplies
+        # an equal share, so half of one share is size / (2 * seeders). For
+        # the default 200 MB and 4 seeders that is 25 chunks.
+        "LANFD_DIE_AFTER": str(max(1, size_mb // (2 * scn.total_seeders))),
     }
     tear_down(env)  # in case an earlier run was interrupted
 
@@ -345,7 +351,7 @@ def main() -> int:
         for scn in SCENARIOS[group]:
             for run_no in range(1, args.runs + 1):
                 print(f"[{scn.label}] run {run_no}/{args.runs}", flush=True)
-                rows = run_once(scn, run_no, source_hash, args.upload_limit, args.keep)
+                rows = run_once(scn, run_no, source_hash, args.upload_limit, args.keep, args.size_mb)
                 if scn.name == "E1_speedup":
                     rows += discovery_rows(scn, run_no)
                 for row in rows:

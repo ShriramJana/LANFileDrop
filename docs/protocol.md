@@ -118,7 +118,7 @@ C is the side that opened the connection, S the side that accepted it.
 | `CHUNK_REQ` | C→S | `file_id`, `index` | none |
 | `CHUNK` | S→C | `file_id`, `index`, `payload_len` | raw chunk bytes |
 | `HAVE` | S→C, unsolicited | `file_id`, `index` | none |
-| `ERROR` | either | `code`, `msg`, optional `ref_type`, `file_id`, `index` | none |
+| `ERROR` | S→C | `code`, `msg`, optional `ref_type`, `file_id`, `index` | none |
 
 Error codes:
 
@@ -126,7 +126,7 @@ Error codes:
 |---|---|
 | `UNKNOWN_FILE` | The server does not share this `file_id`. |
 | `NO_CHUNK` | The server shares the file but does not hold this chunk. |
-| `BAD_REQUEST` | Malformed or unexpected message; the connection is closed. |
+| `BAD_REQUEST` | Malformed or unexpected message, after which the connection is closed; or a chunk index out of range, after which it stays open. |
 | `VERSION` | Protocol version mismatch in `HELLO`. |
 | `BUSY` | The server already has 16 client connections. |
 
@@ -148,13 +148,19 @@ client's view current while the server is itself still downloading.
   (pipelining), so the server never idles for a round trip.
 * Responses are matched to requests by `(type, file_id, index)`, not by
   order.
-* A request times out after **5 seconds without any bytes arriving** on its
-  connection. Three consecutive timeouts, or any socket error, mark the peer
-  dead for the current download.
+* A request times out after **5 seconds in which no response data arrives**
+  on its connection (a complete frame, or a 64 KiB slice of a chunk in
+  transit; unsolicited `HAVE` messages do not count). When that happens all
+  of the peer's outstanding requests are reassigned. Three consecutive
+  timeouts, or any socket error, mark the peer dead for the current download.
 * A server handles each client in its own task and accepts at most 16
   clients; additional ones receive `ERROR BUSY`.
 
 ### 2.4 Typical exchange
+
+All of these messages may share one connection, as drawn here. The
+implementation in this repository fetches the manifest over a short
+connection of its own and then opens one long-lived connection per source.
 
 ```
 downloader (C)                                    seeder (S)

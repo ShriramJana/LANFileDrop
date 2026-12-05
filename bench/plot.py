@@ -199,7 +199,9 @@ def plot_timeline(log_path: Path, out: Path) -> bool:
     if start is None or not chunks:
         return False
     deaths = {e["source"]: e["t"] - start for e in events if e["event"] == "peer_dead"}
-    end = max(e["t"] for e in chunks) - start
+    end = max(e["t"] for e in chunks) - start  # arrival of the last chunk
+    # The download counts as finished only after the whole file was re-verified.
+    finished = next((e["seconds"] for e in events if e["event"] == "download_complete"), end)
 
     by_source: dict[str, list[float]] = defaultdict(list)
     for event in chunks:
@@ -228,7 +230,7 @@ def plot_timeline(log_path: Path, out: Path) -> bool:
     ax.grid(False)
     ax.tick_params(axis="both", length=0)
     titled(ax, "A seeder dies mid-download; the transfer still completes",
-           f"4 seeders at 10 MB/s each, 200 MB file; complete and SHA-256 verified after {end:.1f} s")
+           f"4 seeders at 10 MB/s each, 200 MB file; complete and SHA-256 verified after {finished:.1f} s")
     save(fig, out / "timeline_kill.png")
     return True
 

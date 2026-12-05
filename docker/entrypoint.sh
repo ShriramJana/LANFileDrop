@@ -11,6 +11,12 @@
 #                   per container, so scaled replicas never share a file.
 set -e
 
+# The container runs as root (tc needs it) and writes logs and downloads into
+# a directory bind-mounted from the host. With the default umask those would
+# be root-owned and, on Linux, impossible for the host user to delete before
+# the next run. A zero umask leaves them removable by anyone.
+umask 000
+
 if [ -n "${LANFD_LOSS_PCT:-}" ] && [ "${LANFD_LOSS_PCT}" != "0" ]; then
     netem add "${LANFD_LOSS_PCT}"
 fi
