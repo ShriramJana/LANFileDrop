@@ -330,3 +330,18 @@ def test_can_progress_reflects_available_sources():
 def test_unknown_policy_rejected():
     with pytest.raises(ValueError):
         DownloadScheduler(4, policy="sequential")
+
+
+def test_one_silence_gives_up_all_of_a_peers_requests_and_counts_once():
+    sched, clock = make(20)
+    sched.add_peer("A", Bitfield.full(20))
+    first = sched.next_chunk("A")           # deadline 5.0
+    clock.now = 3.0
+    second = sched.next_chunk("A")          # deadline 8.0: issued later, no data in between
+    clock.now = 5.1
+    expired, dead = sched.expire()
+    assert {index for index, _ in expired} == {first, second} and dead == []
+    clock.now = 8.2
+    assert sched.expire() == ([], [])       # the later deadline does not count as a second timeout
+    assert sched.is_live("A")
+    assert_partition(sched)

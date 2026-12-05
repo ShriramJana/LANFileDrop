@@ -353,3 +353,144 @@ async def test_empty_file(swarm):
     introduce(downloader, seeder)
     result = await downloader.download("empty.bin", swarm.out_dir())
     assert os.path.getsize(result.path) == 0
+
+
+async def start_fake_peer(handler):
+    """Run a hand-written protocol endpoint; returns ``(server, port)``."""
+    server = await asyncio.start_server(handler, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+@swarm_test
+async def test_have_arriving_with_the_bitfield_is_not_lost(swarm):
+    """A peer may send HAVE in the same TCP segment as its BITFIELD; none may be dropped."""
+    source = await swarm.seeder()            # only supplies bytes to the fake peer below
+    file_id = next(iter(source.files))
+    store = source.files[file_id]
+
+    async def announces_late(reader, writer):
+        try:
+            await P.read_frame(reader)
+            writer.write(P.encode_frame(P.msg_hello_ack("lateannc")))
+            while True:
+                header, _ = await P.read_frame(reader)
+                if header["type"] == P.MANIFEST_REQ:
+                    writer.write(P.encode_frame(P.msg_manifest(file_id), store.manifest.to_bytes()))
+                elif header["type"] == P.BITFIELD_REQ:
+                    # "I have nothing", immediately followed by a HAVE for every chunk, in one write.
+                    burst = P.encode_frame(P.msg_bitfield(file_id, NUM_CHUNKS), Bitfield(NUM_CHUNKS).to_bytes())
+                    burst += b"".join(P.encode_frame(P.msg_have(file_id, i)) for i in range(NUM_CHUNKS))
+                    writer.write(burst)
+                else:
+                    index = header["index"]
+                    writer.write(P.encode_frame(P.msg_chunk(file_id, index), await store.read_chunk(index)))
+        except (ConnectionError, P.ProtocolError):
+            pass
+        finally:
+            writer.close()
+
+    server, port = await start_fake_peer(announces_late)
+    downloader = await swarm.peer()
+    ad = dict(source.advertised_files()[0], chunks_have=0)
+    downloader.table.update("lateannc", "127.0.0.1", port, [ad])
+    try:
+        result = await downloader.download("source.bin", swarm.out_dir(), stall_timeout=2.0)
+    finally:
+        server.close()
+
+    swarm.assert_identical(result.path)
+    assert result.chunks_by_peer == {"lateannc": NUM_CHUNKS}
+
+
+@swarm_test
+async def test_have_spam_does_not_keep_a_silent_peer_alive(swarm):
+    """Unsolicited HAVEs are not proof of life for requests that are never answered."""
+    good = await swarm.seeder(upload_limit=SLOW)
+    file_id = next(iter(good.files))
+
+    async def nags_but_never_serves(reader, writer):
+        try:
+            await P.read_frame(reader)
+            writer.write(P.encode_frame(P.msg_hello_ack("naggpeer")))
+            await P.read_frame(reader)
+            writer.write(P.encode_frame(P.msg_bitfield(file_id, NUM_CHUNKS),
+                                        Bitfield.full(NUM_CHUNKS).to_bytes()))
+            while True:
+                writer.write(P.encode_frame(P.msg_have(file_id, 0)))
+                await writer.drain()
+                await asyncio.sleep(0.05)
+        except (ConnectionError, P.ProtocolError):
+            pass
+        finally:
+            writer.close()
+
+    server, port = await start_fake_peer(nags_but_never_serves)
+    downloader = await swarm.peer()
+    introduce(downloader, good)
+    downloader.table.update("naggpeer", "127.0.0.1", port, good.advertised_files())
+    try:
+        result = await downloader.download("source.bin", swarm.out_dir(), request_timeout=0.2)
+    finally:
+        server.close()
+
+    swarm.assert_identical(result.path)
+    assert result.chunks_by_peer[good.peer_id] == NUM_CHUNKS
+    assert any(e["event"] == "peer_dead" and e["source"] == "naggpeer" and "timeouts" in e["reason"]
+               for e in downloader.events.records)
+
+
+@swarm_test
+async def test_peer_with_wrong_chunk_count_is_ignored_without_reconnect_storm(swarm):
+    good = await swarm.seeder(upload_limit=SLOW)
+    file_id = next(iter(good.files))
+    connections = []
+
+    async def miscounts(reader, writer):
+        connections.append(1)
+        try:
+            await P.read_frame(reader)
+            writer.write(P.encode_frame(P.msg_hello_ack("miscount")))
+            await P.read_frame(reader)
+            wrong = NUM_CHUNKS + 8
+            writer.write(P.encode_frame(P.msg_bitfield(file_id, wrong), Bitfield.full(wrong).to_bytes()))
+            await reader.read()
+        except (ConnectionError, P.ProtocolError):
+            pass
+        finally:
+            writer.close()
+
+    server, port = await start_fake_peer(miscounts)
+    downloader = await swarm.peer()
+    introduce(downloader, good)
+    # chunks_have=0 lists it after the real seeder, so the manifest comes from the seeder.
+    downloader.table.update("miscount", "127.0.0.1", port, [dict(good.advertised_files()[0], chunks_have=0)])
+    try:
+        result = await downloader.download("source.bin", swarm.out_dir())
+    finally:
+        server.close()
+
+    swarm.assert_identical(result.path)
+    assert result.chunks_by_peer == {good.peer_id: NUM_CHUNKS}
+    assert len(connections) == 1   # tried once, then left alone for the retry delay
+
+
+@swarm_test
+async def test_disk_write_error_fails_the_download_with_a_clear_message(swarm):
+    from lanfiledrop.storage import ChunkStore
+
+    seeder = await swarm.seeder()
+    downloader = await swarm.peer()
+    introduce(downloader, seeder)
+
+    def disk_full(self, index, data):
+        raise OSError(28, "No space left on device")
+
+    original = ChunkStore._write_at
+    ChunkStore._write_at = disk_full
+    try:
+        with pytest.raises(DownloadError, match="cannot write"):
+            await downloader.download("source.bin", swarm.out_dir(), stall_timeout=2.0)
+    finally:
+        ChunkStore._write_at = original
+    # The seeder was not blamed for our own disk problem.
+    assert not any(e["event"] == "peer_dead" for e in downloader.events.records)

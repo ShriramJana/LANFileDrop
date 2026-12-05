@@ -58,7 +58,9 @@ class ChunkStore:
     Invariants:
         * ``have.has(i)`` implies bytes ``[i*chunk_size, ...)`` on disk hash
           to ``manifest.hashes[i]``.
-        * ``have`` is only ever modified on the event-loop thread.
+        * Once a store is shared, ``have`` is modified only on the event-loop
+          thread. (``for_download`` fills it in while resuming, before the
+          store is returned to anyone.)
 
     Concurrency: the ``async`` methods run blocking disk I/O and hashing in
     worker threads (``asyncio.to_thread``) so that a slow disk never stalls
@@ -143,23 +145,27 @@ class ChunkStore:
     def _read_at(self, index: int) -> bytes:
         """Read chunk ``index`` from disk without consulting the bitfield."""
         offset, length = self.manifest.chunk_offset(index), self.manifest.chunk_len(index)
-        if self._fd is None:
-            raise OSError("chunk store is closed")
         if _HAS_POSITIONAL_IO:
+            if self._fd is None:
+                raise OSError("chunk store is closed")
             return os.pread(self._fd, length, offset)
         with self._io_lock:
+            if self._fd is None:
+                raise OSError("chunk store is closed")
             os.lseek(self._fd, offset, os.SEEK_SET)
             return os.read(self._fd, length)
 
     def _write_at(self, index: int, data: bytes) -> None:
         """Write ``data`` at the offset of chunk ``index``. The caller must already have verified it."""
         offset = self.manifest.chunk_offset(index)
-        if self._fd is None:
-            raise OSError("chunk store is closed")
         if _HAS_POSITIONAL_IO:
+            if self._fd is None:
+                raise OSError("chunk store is closed")
             os.pwrite(self._fd, data, offset)
             return
         with self._io_lock:
+            if self._fd is None:
+                raise OSError("chunk store is closed")
             os.lseek(self._fd, offset, os.SEEK_SET)
             os.write(self._fd, data)
 
@@ -258,13 +264,21 @@ class ChunkStore:
             raise ChunkHashError(f"chunk {bad} failed final verification")
 
         final_path = self.path[: -len(PART_SUFFIX)]
-        # Close, rename, reopen read-only. Windows cannot rename an open
-        # file, and after completion the store only ever serves.
-        os.close(self._fd)
-        os.replace(self.path, final_path)
+        self._writable = False  # from here on the store only serves
+        if _HAS_POSITIONAL_IO:
+            # POSIX: an open descriptor follows the file through a rename, so
+            # the descriptor is simply kept. Chunks being read for other
+            # peers at this very moment are unaffected.
+            os.replace(self.path, final_path)
+        else:
+            # Windows cannot rename an open file: close, rename, reopen. The
+            # I/O lock keeps a concurrent serving read from using the
+            # descriptor while it is closed.
+            with self._io_lock:
+                os.close(self._fd)
+                os.replace(self.path, final_path)
+                self._fd = os.open(final_path, os.O_RDONLY | _O_BINARY)
         self.path = final_path
-        self._writable = False
-        self._fd = os.open(final_path, os.O_RDONLY | _O_BINARY)
         return final_path
 
     def close(self) -> None:

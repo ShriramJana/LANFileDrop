@@ -141,7 +141,10 @@ class TransferServer:
             return
         self._server.close()
         for conn in list(self._conns):
-            conn.writer.close()
+            # abort() rather than close(): close() first tries to flush
+            # buffered data, and a client that vanished mid-chunk would never
+            # acknowledge it, leaving shutdown waiting on that connection.
+            conn.writer.transport.abort()
         tasks = [c.task for c in self._conns if c.task is not None] + list(self._push_tasks)
         for task in tasks:
             task.cancel()
@@ -258,9 +261,11 @@ class TransferServer:
             return
         try:
             data = await store.read_chunk(index)
-        except (ChunkMissingError, ChunkHashError):
+        except (ChunkMissingError, ChunkHashError, OSError):
             # Normal for a partial seeder: the client's view of our bitfield
             # can be stale, or the chunk failed its re-hash and was withdrawn.
+            # A disk read error is reported the same way, so the client asks
+            # another peer instead of losing this connection.
             await self._send(conn, P.msg_error(P.ERR_NO_CHUNK, "chunk not available", P.CHUNK_REQ, file_id, index))
             return
         data = self._faults.maybe_corrupt(data)

@@ -56,14 +56,16 @@ Failure handling
 
 Timeouts (``expire``)
     Every in-flight request carries a deadline of ``request_timeout``
-    seconds. The deadline is *pushed forward whenever any bytes arrive from
-    that peer* (``touch``), so it measures silence, not total duration: a
-    chunk trickling in over a rate-limited link is healthy, and requests
-    queued behind it in the pipeline must not be punished for waiting their
-    turn. A watchdog calls ``expire()`` periodically; requests past their
-    deadline return to the pending pool. All of a peer's requests share one
-    deadline, so one period of silence counts as one timeout, and
-    ``MAX_TIMEOUTS`` consecutive timeouts mark the peer dead.
+    seconds. The deadline is *pushed forward whenever response data arrives
+    from that peer* (``touch``; the connection reports each completed frame
+    and each 64 KiB slice of a chunk in transit), so it measures silence, not
+    total duration: a chunk trickling in over a rate-limited link is healthy,
+    and requests queued behind it in the pipeline must not be punished for
+    waiting their turn. A watchdog calls ``expire()`` periodically. When any
+    of a peer's requests passes its deadline, *all* of that peer's
+    outstanding requests return to the pending pool together, so one period
+    of silence counts as exactly one timeout. ``MAX_TIMEOUTS`` consecutive
+    timeouts mark the peer dead.
 
 ``on_peer_dead`` (socket error, strike-out, or repeated timeouts)
     All of the peer's in-flight chunks return to the pending pool at once
@@ -369,7 +371,7 @@ class DownloadScheduler:
         return orphaned
 
     def touch(self, peer_id: str) -> None:
-        """Bytes arrived from ``peer_id``: push all its deadlines forward."""
+        """Response data arrived from ``peer_id``: push all its deadlines forward."""
         deadline = self._clock() + self.request_timeout
         for index in self._assigned.get(peer_id, ()):
             self.in_flight[index][peer_id] = deadline
@@ -383,19 +385,22 @@ class DownloadScheduler:
             peers that just reached ``MAX_TIMEOUTS`` consecutive timeouts.
         """
         now = self._clock()
-        expired = [
-            (index, peer_id)
-            for index, holders in self.in_flight.items()
+        silent = sorted({
+            peer_id
+            for holders in self.in_flight.values()
             for peer_id, deadline in holders.items()
             if deadline <= now
-        ]
+        })
+        # A peer with one overdue request has sent nothing for a full timeout
+        # period, so every request it holds is given up at once. Expiring
+        # them one by one could spread a single silence over two watchdog
+        # passes and count it as two timeouts.
+        expired = [(index, peer_id) for peer_id in silent for index in sorted(self._assigned[peer_id])]
         for index, peer_id in expired:
             self._release(index, peer_id)
 
         newly_dead: list[str] = []
-        # One silent period expires all of a peer's pipelined requests
-        # together; count it once per peer, not once per request.
-        for peer_id in {peer_id for _, peer_id in expired}:
+        for peer_id in silent:
             self._timeouts[peer_id] = self._timeouts.get(peer_id, 0) + 1
             if self._timeouts[peer_id] >= MAX_TIMEOUTS:
                 self.on_peer_dead(peer_id, f"{MAX_TIMEOUTS} consecutive timeouts")

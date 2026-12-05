@@ -55,6 +55,8 @@ DISCOVER_TIMEOUT = 30.0   # how long to wait for someone to advertise the file
 STALL_TIMEOUT = 30.0      # how long "no peer can supply a missing chunk" may last
 TICK = 0.25               # supervisor wake-up interval (watchdog resolution)
 RECONNECT_DELAY = 5.0     # wait before retrying a peer that refused or failed to connect
+MANIFEST_ATTEMPTS = 3     # passes over the advertisers when fetching the manifest
+MANIFEST_RETRY_DELAY = 1.0
 PROGRESS_INTERVAL = 0.5
 
 MIB = 1024 * 1024
@@ -167,6 +169,12 @@ class Download:
         self._conns: dict[str, PeerConnection] = {}
         self._peer_tasks: dict[str, asyncio.Task] = {}
         self._retry_after: dict[str, float] = {}
+        # HAVE messages that arrived before their peer was registered with the
+        # scheduler (see _on_have).
+        self._early_haves: dict[str, list[int]] = {}
+        # Set by a slot when the download cannot continue no matter which
+        # peers are available (e.g. the disk is full); raised by the supervisor.
+        self._fatal: DownloadError | None = None
         # Set-and-replace event used to wake waiting slots and the supervisor
         # whenever scheduler state changes (see _notify).
         self._changed = asyncio.Event()
@@ -260,20 +268,28 @@ class Download:
 
         Any peer will do, trusted or not: ``Manifest.from_bytes`` accepts the
         bytes only if they hash to the file_id we asked for. A peer that
-        returns a bad manifest is skipped and the next one is tried.
+        returns a bad manifest is skipped and the next one is tried. The list
+        of advertisers is tried up to ``MANIFEST_ATTEMPTS`` times.
         """
         errors: list[str] = []
-        for info in self._table.peers_with(self._file_id):
-            conn = PeerConnection(info.ip, info.tcp_port, self._peer_id, self._tcp_port)
-            try:
-                await conn.connect()
-                return Manifest.from_bytes(await conn.get_manifest(self._file_id), self._file_id)
-            except (OSError, asyncio.TimeoutError, RemoteError, P.ProtocolError, ManifestError) as exc:
-                errors.append(f"{info.peer_id}: {exc}")
-                self._events.emit("manifest_rejected", source=info.peer_id, reason=str(exc))
-            finally:
-                await conn.close()
-        raise DownloadError("could not obtain a valid manifest (" + "; ".join(errors or ["no peers"]) + ")")
+        for attempt in range(MANIFEST_ATTEMPTS):
+            if attempt:
+                # A lone source that is momentarily at its connection limit
+                # (ERROR BUSY) deserves another try before we give up.
+                await asyncio.sleep(MANIFEST_RETRY_DELAY)
+            for info in self._table.peers_with(self._file_id):
+                conn = PeerConnection(info.ip, info.tcp_port, self._peer_id, self._tcp_port)
+                try:
+                    await conn.connect()
+                    return Manifest.from_bytes(await conn.get_manifest(self._file_id), self._file_id)
+                except (OSError, asyncio.TimeoutError, RemoteError, P.ProtocolError, ManifestError) as exc:
+                    errors.append(f"{info.peer_id}: {exc}")
+                    self._events.emit("manifest_rejected", source=info.peer_id, reason=str(exc))
+                finally:
+                    await conn.close()
+        # dict.fromkeys removes the repeats that several attempts produce.
+        reasons = "; ".join(dict.fromkeys(errors)) or "no peers"
+        raise DownloadError(f"could not obtain a valid manifest ({reasons})")
 
     # ------------------------------------------------------------------
     # Phase 2: transfer
@@ -304,6 +320,8 @@ class Download:
         last_report = 0.0
         while not sched.finished:
             changed = self._changed  # capture before looking at state
+            if self._fatal is not None:
+                raise self._fatal
             self._admit_peers()
             self._run_watchdog()
 
@@ -406,6 +424,10 @@ class Download:
                 # but allow for it rather than break on a legal manifest.
                 conn.max_payload = max(manifest.chunk_size, (manifest.num_chunks + 7) // 8)
                 total, bits = await conn.get_bitfield(self._file_id)
+                if total != manifest.num_chunks:
+                    # Checked before decoding, so a bogus count can neither be
+                    # used nor make us allocate a bitfield of that size.
+                    raise ValueError(f"peer reports {total} chunks, manifest has {manifest.num_chunks}")
                 bitfield = Bitfield.from_bytes(total, bits)
             except (OSError, asyncio.TimeoutError, RemoteError, P.ProtocolError, ValueError) as exc:
                 # Includes ERROR BUSY. Not counted against the peer: try
@@ -414,14 +436,18 @@ class Download:
                 self._retry_after[pid] = time.monotonic() + RECONNECT_DELAY
                 return
             if not sched.add_peer(pid, bitfield):
+                self._retry_after[pid] = time.monotonic() + RECONNECT_DELAY
                 return
+            # Apply HAVEs that overtook the registration (see _on_have).
+            for index in self._early_haves.pop(pid, ()):
+                sched.peer_have(pid, index)
             self._conns[pid] = conn
             self._chunks_by_peer.setdefault(pid, 0)
             self._events.emit("peer_connected", source=pid, ip=info.ip, port=info.tcp_port,
                               chunks_have=bitfield.count())
             self._notify()
             await asyncio.gather(*(self._slot(pid, conn) for _ in range(self._pipeline)))
-            if not sched.finished:
+            if not sched.finished and self._fatal is None:
                 # The slots only return early when the connection is gone. If
                 # it closed while no request was outstanding, no slot saw an
                 # error, so the scheduler still believes the peer is usable;
@@ -433,9 +459,18 @@ class Download:
 
     def _on_have(self, pid: str, file_id: str, index: int) -> None:
         """HAVE from ``pid``: record that it now holds chunk ``index`` of our file."""
-        if file_id == self._file_id and self._sched is not None:
+        if file_id != self._file_id or self._sched is None:
+            return
+        if self._sched.is_live(pid):
             self._sched.peer_have(pid, index)
             self._notify()  # an idle slot may now have something to request
+        elif pid not in self._sched.dead and len(self._early_haves.get(pid, ())) < self._sched.num_chunks:
+            # The peer is not registered yet. A HAVE that follows the BITFIELD
+            # in the same TCP segment is delivered by the connection's reader
+            # before _serve_peer resumes and calls add_peer. Dropping it would
+            # leave us believing the peer lacks that chunk, so keep it until
+            # the peer is registered.
+            self._early_haves.setdefault(pid, []).append(index)
 
     async def _slot(self, pid: str, conn: PeerConnection) -> None:
         """One request slot: repeatedly take a chunk from the scheduler and fetch it."""
@@ -466,6 +501,13 @@ class Download:
             try:
                 # write_chunk hashes the data and only then writes it.
                 is_new = await store.write_chunk(index, data)
+            except OSError as exc:
+                # Disk full, file removed, permission lost: no other peer can
+                # help with that, so end the download with a clear message
+                # instead of blaming this peer.
+                self._fatal = DownloadError(f"cannot write to {store.path}: {exc}")
+                self._notify()
+                return
             except ChunkHashError:
                 self._bad_chunks += 1
                 self._events.emit("chunk_bad", index=index, source=pid)

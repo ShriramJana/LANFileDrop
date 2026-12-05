@@ -90,9 +90,10 @@ class PeerConnection:
             host, port: The remote peer's TransferServer address.
             my_peer_id, my_tcp_port: Sent in HELLO to identify ourselves.
             on_have: Called as ``on_have(file_id, index)`` for each HAVE push.
-            on_activity: Called whenever bytes arrive, including for every
-                slice of a chunk still in transit. The download watchdog uses
-                it to tell "slow but alive" from "silent".
+            on_activity: Called whenever response data arrives: after each
+                complete frame other than HAVE, and after every 64 KiB slice
+                of a chunk still in transit. The download watchdog uses it to
+                tell "slow but alive" from "silent".
         """
         self.host = host
         self.port = port
@@ -233,7 +234,7 @@ class PeerConnection:
     # -- receiving ----------------------------------------------------------------
 
     def _touch(self) -> None:
-        """Record that bytes just arrived and notify the activity callback."""
+        """Record that response data just arrived and notify the activity callback."""
         self.last_activity = time.monotonic()
         if self._on_activity is not None:
             self._on_activity()
@@ -244,12 +245,23 @@ class PeerConnection:
         try:
             while True:
                 header, payload = await P.read_frame(self._reader, self.max_payload, on_progress=self._touch)
-                self._touch()
+                # HAVE does not count as liveness. It is unsolicited, so a
+                # peer that never answers a request could otherwise keep its
+                # deadlines alive indefinitely just by announcing chunks.
+                if header["type"] != P.HAVE:
+                    self._touch()
                 self._route(header, payload)
         except (ConnectionError, OSError, P.ProtocolError) as exc:
             # A protocol error is handled like a broken connection: once the
             # framing is suspect, nothing further from this peer is usable.
             self.abort(exc)
+        except Exception as exc:  # noqa: BLE001 - see below
+            # Deliberately broad. Header fields come from an untrusted peer
+            # and can be any JSON value (an unhashable list where a string
+            # belongs, for instance). Whatever goes wrong while interpreting
+            # them must close this connection cleanly; if this task simply
+            # died, every pending request would wait forever.
+            self.abort(P.ProtocolError(f"invalid message from peer: {exc!r}"))
 
     def _route(self, header: dict[str, Any], payload: bytes) -> None:
         """Deliver one received frame to the request that awaits it, or to the HAVE callback.

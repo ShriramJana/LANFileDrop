@@ -179,3 +179,15 @@ def test_require_helpers():
     ]:
         with pytest.raises(P.ProtocolError):
             fn(header, field)
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"type":"X","deep":' + b"[" * 30000,                 # nesting far beyond any real message
+    b'{"type":"X","n":' + b"9" * 6000 + b"}",              # integer too long to convert
+], ids=["deep-nesting", "huge-integer"])
+def test_hostile_json_is_a_protocol_error_not_a_crash(raw):
+    async def go():
+        with pytest.raises(P.ProtocolError):
+            await P.read_frame(reader_with(struct.pack(">I", len(raw)) + raw))
+
+    run(go())

@@ -1,9 +1,10 @@
 """Transfer protocol: TCP frame format and message vocabulary.
 
 This module is the single source of truth for what travels over a TCP
-connection between two peers. ``server.py`` and ``client.py`` never touch raw
-bytes themselves; they build headers with the ``msg_*`` helpers here and move
-them with ``encode_frame`` / ``read_frame``.
+connection between two peers. ``server.py`` and ``client.py`` never build or
+parse frame bytes themselves: they create headers with the ``msg_*`` helpers
+here, encode them with ``encode_frame`` (or ``encode_prefix`` when the
+payload is streamed separately) and decode with ``read_frame``.
 
 Frame layout
 ============
@@ -50,7 +51,7 @@ C = the side that opened the connection (client), S = the listener (server).
     CHUNK_REQ     C->S   file_id, index                         none
     CHUNK         S->C   file_id, index, payload_len            raw chunk bytes
     HAVE          S->C   file_id, index                         none (unsolicited)
-    ERROR         both   code, msg, [ref_type, file_id, index]  none
+    ERROR         S->C   code, msg, [ref_type, file_id, index]  none
 
 ``HAVE`` is pushed by a server that is itself still downloading: it tells
 each connected client that one more chunk just became available, so clients
@@ -203,7 +204,10 @@ async def read_frame(
     raw = await _read_exactly(reader, hdr_len)
     try:
         header = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers invalid UTF-8, invalid JSON, and integers too long
+        # to convert; RecursionError covers absurdly deep nesting. All are
+        # just malformed input from the remote peer.
         raise ProtocolError("header is not valid UTF-8 JSON") from exc
     if not isinstance(header, dict) or not isinstance(header.get("type"), str):
         raise ProtocolError("header must be a JSON object with a string 'type'")

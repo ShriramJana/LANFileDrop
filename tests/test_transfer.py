@@ -228,3 +228,26 @@ def test_connect_to_closed_port_fails_cleanly():
         assert conn.closed
 
     run(go())
+
+
+def test_malformed_error_closes_the_connection_instead_of_hanging():
+    """Header fields are untrusted: an unhashable ``ref_type`` must not kill the reader silently."""
+    async def rude_server(reader, writer):
+        await P.read_frame(reader)
+        writer.write(P.encode_frame(P.msg_hello_ack("rudepeer")))
+        await P.read_frame(reader)
+        writer.write(P.encode_frame({"type": P.ERROR, "code": "X", "msg": "m", "ref_type": [1], "index": [2]}))
+        await reader.read()
+        writer.close()
+
+    async def go():
+        server = await asyncio.start_server(rude_server, "127.0.0.1", 0)
+        conn = PeerConnection("127.0.0.1", server.sockets[0].getsockname()[1], "dlpeer", 0)
+        await conn.connect()
+        with pytest.raises(P.ProtocolError):
+            await asyncio.wait_for(conn.get_chunk("a" * 64, 0), 2)
+        assert conn.closed
+        await conn.close()
+        server.close()
+
+    run(go())

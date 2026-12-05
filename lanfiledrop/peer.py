@@ -199,8 +199,8 @@ class Peer:
 
         Hashes the file once to build its manifest (in a worker thread, so
         discovery and transfers stay responsive while a large file is
-        hashed) and adds it to the registry. It is announced on the next
-        discovery cycle and immediately servable.
+        hashed) and adds it to the registry. It is servable at once and is
+        announced immediately, without waiting for the next discovery cycle.
 
         Returns:
             The file's manifest; ``manifest.file_id`` identifies it on the LAN.

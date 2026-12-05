@@ -352,7 +352,8 @@ async def _cmd_peers(args: argparse.Namespace) -> int:
 
     peers = table.peers()
     if not peers:
-        print("No peers found. (Is a firewall or Wi-Fi client isolation blocking UDP broadcast?)")
+        print("No peers found. If peers are running, a firewall or Wi-Fi client isolation "
+              "may be blocking UDP broadcast.")
         return 0
     print(f"{'PEER':<10}{'ADDRESS':<23}{'CHUNKS':<12}{'SIZE':<11}{'FILE_ID':<18}NAME")
     for peer in sorted(peers, key=lambda p: p.peer_id):

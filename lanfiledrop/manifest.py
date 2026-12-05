@@ -228,8 +228,9 @@ def build_manifest(path: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> Manifest:
         OSError: if the file cannot be read.
         ManifestError: if ``chunk_size`` is out of range.
     """
-    # Checked up front: read(0) would loop forever and read(-1) would load the
-    # whole file into memory.
+    # Checked up front: read(0) returns nothing, which would yield an empty
+    # manifest for a non-empty file, and read(-1) would load the whole file
+    # into memory as a single chunk.
     if not 1 <= chunk_size <= MAX_PAYLOAD_LEN:
         raise ManifestError(f"chunk_size must be between 1 and {MAX_PAYLOAD_LEN}")
     hashes: list[str] = []
