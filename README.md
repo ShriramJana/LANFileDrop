@@ -306,6 +306,8 @@ demo/
 docker/           Dockerfile, docker-compose.yml, container entrypoint
 docs/             protocol.md, architecture.png (and the script that draws it)
 tests/            Unit and integration tests
+report/           Project report (PDF) and its LaTeX source
+slides/           Presentation slides (PowerPoint and PDF)
 PRD.md            Project requirements
 ```
 

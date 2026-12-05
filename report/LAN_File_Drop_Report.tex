@@ -1,0 +1,773 @@
+% LAN File Drop: final project report.
+%
+% Build:   tectonic LAN_File_Drop_Report.tex     (or xelatex, run twice)
+% Output:  LAN_File_Drop_Report.pdf
+%
+% Figures are read from ../docs and ../bench, so build from this directory.
+
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+% ---- Fill in before submitting -------------------------------------------
+\newcommand{\teammembers}{Team member names here}
+% ---------------------------------------------------------------------------
+
+\hypersetup{
+  pdftitle={LAN File Drop: Final Project Report},
+  pdfauthor={\teammembers},
+  pdfsubject={CS 4390 Computer Networks, Fall 2026}
+}
+
+\graphicspath{{../docs/}{../bench/}}
+
+\definecolor{codebg}{HTML}{F6F7F9}
+\definecolor{rule}{HTML}{C9CED6}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{rule},
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  aboveskip=8pt,
+  belowskip=8pt
+}
+
+\setlist{itemsep=2pt, topsep=4pt}
+\setlength{\parskip}{5pt}
+\setlength{\parindent}{0pt}
+\captionsetup{font=small, labelfont=bf}
+\titlespacing*{\section}{0pt}{14pt}{6pt}
+\titlespacing*{\subsection}{0pt}{10pt}{4pt}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{5}
+
+\begin{document}
+
+% ------------------------------- title -------------------------------------
+\begin{center}
+  {\LARGE\bfseries LAN File Drop}\\[6pt]
+  {\large Peer-to-peer file sharing on a local network, with no server}\\[14pt]
+  {\large Final Project Report}\\[4pt]
+  CS 4390 Computer Networks, Fall 2026\\[10pt]
+  \teammembers
+\end{center}
+\vspace{4pt}
+\hrule
+\vspace{8pt}
+
+\textbf{Summary.} LAN File Drop lets the machines on one local network share
+files directly with each other. Peers find one another by UDP broadcast, with
+nothing to configure, and transfer files over TCP using an application-layer
+protocol that we designed. A file is split into chunks, each chunk is checked
+against a SHA-256 hash, and chunks are downloaded from several peers at once.
+A peer that is still downloading already serves the chunks it has. In our
+measurements four sources delivered a 200~MB file 3.86 times faster than one,
+and a download survived packet loss, a peer that sent corrupted data, and a
+peer that was killed half way through.
+
+% =============================== 1 =========================================
+\section{Motivation}
+
+\subsection*{What problem does the application solve?}
+
+Moving a large file between computers that sit in the same room is harder
+than it should be. The usual options all have a weak point:
+
+\begin{itemize}
+  \item \textbf{Cloud storage or e-mail.} The file travels out to the
+        internet and back, limited by the uplink, even though the two
+        machines are a few metres apart. It needs accounts and a working
+        internet connection.
+  \item \textbf{A USB drive.} It serves one machine at a time.
+  \item \textbf{One machine acting as a file server.} Every download shares
+        that one machine's upload capacity. If thirty students fetch a
+        dataset from the instructor's laptop, each gets a thirtieth of its
+        uplink, while the fast links between the students' own machines sit
+        idle.
+\end{itemize}
+
+LAN File Drop removes the single source. Every machine that holds a verified
+piece of the file serves that piece to the others, so the upload capacity
+available grows with the number of participants. It needs no server, no
+accounts, no internet connection and no configuration: a peer is started and
+it finds the others by itself.
+
+\subsection*{Why did we choose this project?}
+
+It touches most of what the course covers, in one working system: a
+connectionless transport (UDP broadcast) and a connection-oriented one (TCP),
+used for the jobs each is suited to; the design of an application-layer
+protocol with its own framing and message formats; many concurrent
+connections in one process; and failure handling, since a peer-to-peer system
+must keep working when individual peers are slow, wrong or gone. The result
+is also easy to measure: either four sources are faster than one, or they are
+not.
+
+\subsection*{Real-world context}
+
+The intended setting is any group of machines on one network segment that
+needs the same large file: a teaching lab distributing a dataset or a
+virtual-machine image, a team sharing a build, a workshop or field site with
+no reliable internet. The design follows the idea behind BitTorrent, reduced
+to a single LAN: because all peers share a broadcast domain, no tracker or
+distributed hash table is needed to find them.
+
+% =============================== 2 =========================================
+\section{Project Goals}
+
+\subsection*{Specific, measurable objectives}
+
+We set eight goals that the project had to meet, each with a test that
+decides whether it was met, plus three optional stretch goals. Table
+\ref{tab:goals} lists them with the outcome. All eight required goals were
+completed, and two of the three stretch goals.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L L l@{}}
+\toprule
+ & \textbf{Feature we aimed to implement} & \textbf{How we measured it} & \textbf{Completed} \\
+\midrule
+G1 & Zero-configuration discovery of peers on the same subnet by UDP broadcast
+   & A new peer lists the others without any address being configured
+   & Yes \\
+G2 & Our own application-layer protocol over TCP for manifests, chunk availability and chunk transfer
+   & Round-trip tests of every message type; transfers succeed
+   & Yes \\
+G3 & Concurrent download from several peers, with a scheduler that spreads requests
+   & 4 sources at least 2.5 times faster than 1 (measured: 3.86)
+   & Yes \\
+G4 & Every chunk verified by SHA-256 before it is written or served
+   & Corrupted chunks are detected and the final file matches the source
+   & Yes \\
+G5 & A downloader serves its verified chunks while still downloading
+   & A second downloader obtains the whole file from the first
+   & Yes \\
+G6 & Survives a peer dying in the middle of a transfer
+   & Download completes and verifies after a source is killed
+   & Yes \\
+G7 & Reproducible benchmarks for 1/2/4 sources and 0/1/5\% packet loss
+   & One command produces a CSV file and charts
+   & Yes \\
+G8 & Clean command-line interface, README and commented code
+   & A fresh clone runs by following the README alone
+   & Yes \\
+\midrule
+S1 & Resume an interrupted download & Only missing chunks are fetched again & Yes \\
+S2 & Terminal user interface showing the source of each chunk & & No \\
+S3 & Rarest-first chunk selection & Unit test of the selection order & Yes \\
+\bottomrule
+\end{tabularx}
+\caption{Project goals and what was completed.}
+\label{tab:goals}
+\end{table}
+
+For S2 we kept a single progress line that shows the percentage, the rate,
+the number of corrupt chunks detected, and the number of chunks received from
+each source; a full-screen interface was not built.
+
+\subsection*{Deliberately out of scope}
+
+Operation across routers or the internet (NAT traversal, trackers, DHT),
+encryption and authentication, a graphical interface, and support for more
+than one subnet. Peers are assumed to be on a trusted LAN; protection against
+a misbehaving peer is limited to rejecting data that fails its hash.
+
+% =============================== 3 =========================================
+\section{Application Designs and Implementation}
+
+The application is written in Python~3.11+ using only the standard library
+(\code{asyncio} for concurrency, \code{hashlib} for SHA-256). It consists of
+15 modules with about 4{,}000 lines including comments, and 173 automated
+tests.
+
+\subsection{High-level diagram of the components}
+
+Figure \ref{fig:arch} shows the system at two levels. The top half is the
+network view: every peer is attached to the same broadcast domain, which is
+used only for discovery, and peers exchange file data pairwise over TCP. There
+is no distinguished server; a ``seeder'' is simply a peer that already has
+every chunk. The bottom half shows the components inside one peer process;
+Table \ref{tab:components} lists what each one does.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{architecture.png}
+  \caption{Network view (top) and the components of one peer (bottom). Colour
+  marks which protocol a component belongs to.}
+  \label{fig:arch}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+\textbf{Component (module)} & \textbf{Responsibility} \\
+\midrule
+DiscoveryService (\code{discovery.py}) & Sends and receives UDP broadcast announcements; keeps the peer table current. \\
+PeerTable (\code{peer\_table.py}) & What we know about other peers: address, port, advertised files; entries expire. \\
+TransferServer (\code{server.py}) & TCP listener. Answers manifest, bitfield and chunk requests; pushes \code{HAVE}. \\
+PeerConnection (\code{client.py}) & One outgoing TCP connection to another peer, with pipelined requests. \\
+Download (\code{download.py}) & Runs one download: connects to sources, runs request slots, enforces timeouts. \\
+DownloadScheduler (\code{scheduler.py}) & Decides which chunk to request from which peer. Pure logic, no I/O. \\
+ChunkStore (\code{storage.py}) & Reads and writes chunks on disk; hashes every chunk before writing or serving it. \\
+Manifest (\code{manifest.py}), Bitfield (\code{bitfield.py}) & File description with chunk hashes; compact set of chunks held. \\
+TokenBucket (\code{ratelimit.py}) & Optional upload rate cap, used to emulate a limited uplink in the evaluation. \\
+FaultInjector (\code{faults.py}) & Deliberate corruption or crash of a serving peer, for tests and demos. \\
+Peer (\code{peer.py}), CLI (\code{cli.py}) & Wire the components together; command-line interface. \\
+\bottomrule
+\end{tabularx}
+\caption{Components of one peer.}
+\label{tab:components}
+\end{table}
+
+The key structural decision is that a peer has one \emph{shared file
+registry} (file identifier $\rightarrow$ ChunkStore). Seeding puts a complete
+store into it; downloading puts a partial one into it. The server and the
+discovery service read the same registry and do not distinguish the two
+cases, which is why a downloader announces and serves its chunks from the
+moment each one is verified.
+
+\subsection{Network protocols used}
+
+The application uses two transport protocols, each for the job it suits
+(Table \ref{tab:transports}).
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l l l L@{}}
+\toprule
+\textbf{Purpose} & \textbf{Transport} & \textbf{Port} & \textbf{Why this transport} \\
+\midrule
+Discovery & UDP broadcast & 50000 &
+  A new peer knows nobody's address. Only broadcast reaches unknown hosts, and
+  broadcast exists only for UDP. Loss is harmless because announcements repeat
+  every two seconds. \\
+Transfer & TCP & 50001 &
+  File data must arrive complete and in order. TCP supplies retransmission,
+  ordering, flow control and congestion control, so our protocol only adds
+  protection against \emph{wrong} data. \\
+\bottomrule
+\end{tabularx}
+\caption{Transport protocols and the reason for each.}
+\label{tab:transports}
+\end{table}
+
+The TCP port is carried in the announcements, so a peer may use any free
+port; this is what allows several peers to run on one machine.
+
+\subsection{Application-layer protocol design}
+
+\subsubsection*{Discovery messages (JSON in one UDP datagram)}
+
+Each datagram is a UTF-8 JSON object, kept under about 1200 bytes so that it
+fits in one Ethernet frame and is never fragmented. There are two messages.
+\code{ANNOUNCE} is broadcast every 2~s and immediately when a
+\code{DISCOVER} is heard; \code{DISCOVER} is broadcast once when a peer
+starts, so that it learns about the existing peers within one round trip
+instead of waiting for their next periodic announcement.
+
+\begin{lstlisting}
+{"v": 1, "type": "ANNOUNCE", "peer_id": "8f3c1a2e", "tcp_port": 50001,
+ "files": [{"file_id": "<64 hex>", "name": "dataset.tar", "size": 209715200,
+            "chunks_total": 200, "chunks_have": 200}]}
+
+{"v": 1, "type": "DISCOVER", "peer_id": "b71d09aa"}
+\end{lstlisting}
+
+Rules: the sender's IP address is taken from the datagram's source address,
+never from the payload; a peer ignores its own broadcasts (recognised by
+\code{peer\_id}); a peer is forgotten after 6~s without an announcement; and
+malformed datagrams are dropped without affecting the listener.
+
+\subsubsection*{Transfer framing (custom: JSON header plus raw binary payload)}
+
+TCP delivers a byte stream without message boundaries, so every message is
+sent as a length-prefixed frame:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{|>{\centering\arraybackslash}p{0.21\textwidth}|>{\centering\arraybackslash}X|>{\centering\arraybackslash}X|}
+\hline
+\textbf{hdr\_len} (4 bytes) & \textbf{header} (hdr\_len bytes) & \textbf{payload} (0 to N bytes) \\
+unsigned 32-bit integer, big-endian & UTF-8 JSON object; always contains \code{"type"} & raw bytes; the length is given by \code{"payload\_len"} in the header \\
+\hline
+\end{tabularx}
+\end{center}
+
+We chose JSON for the header and raw bytes for the payload on purpose.
+Control information stays readable in a packet capture and can be extended
+without breaking older parsers, while chunk data avoids the 33\% size increase
+and the CPU cost of base64 that putting binary data inside JSON would
+require. The header length is limited to 64~KiB and the payload to the chunk
+size; a frame over either limit is a protocol error and closes the
+connection, so a faulty peer cannot make another peer allocate unbounded
+memory.
+
+\subsubsection*{Transfer messages}
+
+Table \ref{tab:messages} lists the messages. C is the side that opened the
+connection and S the side that accepted it.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l l L l@{}}
+\toprule
+\textbf{Type} & \textbf{Direction} & \textbf{Header fields} & \textbf{Payload} \\
+\midrule
+\code{HELLO}         & C$\rightarrow$S, first & \code{v}, \code{peer\_id}, \code{tcp\_port} & none \\
+\code{HELLO\_ACK}    & S$\rightarrow$C & \code{v}, \code{peer\_id} & none \\
+\code{MANIFEST\_REQ} & C$\rightarrow$S & \code{file\_id} & none \\
+\code{MANIFEST}      & S$\rightarrow$C & \code{file\_id}, \code{payload\_len} & manifest JSON \\
+\code{BITFIELD\_REQ} & C$\rightarrow$S & \code{file\_id} & none \\
+\code{BITFIELD}      & S$\rightarrow$C & \code{file\_id}, \code{chunks\_total}, \code{payload\_len} & packed bits \\
+\code{CHUNK\_REQ}    & C$\rightarrow$S & \code{file\_id}, \code{index} & none \\
+\code{CHUNK}         & S$\rightarrow$C & \code{file\_id}, \code{index}, \code{payload\_len} & raw chunk \\
+\code{HAVE}          & S$\rightarrow$C, unsolicited & \code{file\_id}, \code{index} & none \\
+\code{ERROR}         & S$\rightarrow$C & \code{code}, \code{msg}, optional \code{ref\_type}, \code{file\_id}, \code{index} & none \\
+\bottomrule
+\end{tabularx}
+\caption{Messages of the transfer protocol. Error codes: \code{UNKNOWN\_FILE},
+\code{NO\_CHUNK}, \code{BAD\_REQUEST}, \code{VERSION}, \code{BUSY}.}
+\label{tab:messages}
+\end{table}
+
+Connection rules:
+\begin{itemize}
+  \item Connections are persistent. A client keeps up to four
+        \code{CHUNK\_REQ}s outstanding per connection (pipelining), so the
+        server never waits a round trip for the next request.
+  \item Responses are matched to requests by (type, file, index), not by
+        order. An \code{ERROR} repeats the identifiers of the request it
+        answers for the same reason.
+  \item \code{HAVE} keeps a client's view current: a server that is itself
+        still downloading tells its clients about each new chunk.
+  \item A server accepts at most 16 clients and answers further ones with
+        \code{ERROR BUSY}.
+\end{itemize}
+
+\subsubsection*{Manifest and file identity}
+
+A file is described by a manifest that lists the SHA-256 hash of every chunk
+(1~MiB by default; the last chunk may be shorter):
+
+\begin{lstlisting}
+{"v": 1, "name": "dataset.tar", "size": 209715200, "chunk_size": 1048576,
+ "hashes": ["<sha256 of chunk 0>", "<sha256 of chunk 1>", "..."]}
+\end{lstlisting}
+
+The manifest is serialised canonically (sorted keys, no whitespace) and the
+file's identifier is the hash of those bytes:
+\code{file\_id = SHA-256(manifest)}. This gives a chain of verification that
+needs no trusted party:
+
+\begin{center}
+\code{file\_id} \;$\longrightarrow$\; manifest \;$\longrightarrow$\; every chunk
+\end{center}
+
+A downloader that knows only the identifier can accept the manifest from any
+peer, because a wrong manifest would not hash to the identifier, and can then
+accept each chunk from any peer, because a wrong chunk would not match the
+manifest.
+
+\subsection{Key data structures and algorithms}
+
+\textbf{PeerTable.} A dictionary from peer identifier to (IP address, TCP
+port, advertised files, time last heard). It is soft state: nothing is ever
+removed by a message, entries simply expire. That is the only approach that
+works when peers can vanish without notice.
+
+\textbf{Bitfield.} One bit per chunk in a byte array, most significant bit
+first. The same structure records which chunks are on disk, which chunks each
+remote peer has, and is sent unchanged in the \code{BITFIELD} message. A
+200-chunk file needs 25 bytes.
+
+\textbf{ChunkStore.} A download is written into a \code{.part} file created
+at its final size, so chunks can be written at their final offsets in
+whatever order they arrive. The store enforces the integrity rule in one
+place: a chunk is hashed against the manifest \emph{before} it is written and
+again \emph{before} it is served, so corrupted data can neither reach the
+disk nor spread to another peer. Disk I/O and hashing run in worker threads
+so that they never block the event loop that services the sockets.
+
+\textbf{DownloadScheduler (the core algorithm).} The scheduler is a state
+machine without any I/O: it is told what happened and asked what to do next.
+Its state is the set of chunks done, the chunks in flight (with the peer and
+a deadline for each), what each peer has, which peers sent a bad copy of
+which chunk, and a strike count per peer. Each connection runs four request
+slots; whenever a slot is free it asks the scheduler for a chunk:
+
+\begin{lstlisting}
+next_chunk(peer):
+  candidates = chunks that are   not done
+                             and not already requested from anyone
+                             and held by this peer
+                             and not previously corrupted by this peer
+  if candidates:
+      pick the candidate held by the fewest peers (rarest first);
+      break ties at random
+  else if fewer than 4 chunks remain and some are in flight elsewhere:
+      request one of those a second time (endgame mode)
+  else:
+      nothing for this peer right now
+\end{lstlisting}
+
+\begin{itemize}
+  \item \emph{Rarest first with random ties.} Random order spreads requests
+        over the whole file, so several downloaders end up holding different
+        chunks and have something to offer each other. Preferring rare chunks
+        replicates the least available data first.
+  \item \emph{Endgame mode.} Without it, the last few chunks wait on
+        whichever peer happens to be slowest. The first valid copy wins and
+        the duplicate is discarded.
+  \item \emph{Corrupt chunk.} The copy is discarded, the chunk returns to the
+        pool, the sender is excluded for that chunk so the retry goes to a
+        different peer, and the sender receives a strike. Three strikes
+        remove the peer from the download.
+  \item \emph{Timeouts.} A request is given up after 5~s in which no response
+        data arrives on its connection. Measuring silence, not total
+        duration, means that requests queued behind a large chunk on a slow
+        link are not mistaken for a dead peer. Three consecutive timeouts
+        remove the peer.
+  \item \emph{Dead peer.} On a socket error all of that peer's requests
+        return to the pool at once and are taken up by the other peers.
+  \item \emph{Termination.} Success when every chunk is done. If no reachable
+        peer can supply a missing chunk for 30~s, the download stops with a
+        clear error instead of hanging.
+\end{itemize}
+
+Every request ends in exactly one of five ways (valid, corrupt, unavailable,
+timed out, peer dead), and each either completes the chunk or returns it to
+the pool, so no chunk can be lost.
+
+\textbf{Token bucket.} An optional upload cap shared by all of a peer's
+connections. Tokens accrue at the configured rate; sending costs tokens, and
+a sender that overdraws sleeps until the deficit is refilled. We needed it
+for the evaluation (Section \ref{sec:eval}).
+
+\textbf{Concurrency model.} Each peer is one process with one
+\code{asyncio} event loop. Every client connection of the server, every
+source connection of a download and each request slot is a lightweight task,
+so one peer handles dozens of connections without threads or locks around its
+protocol state.
+
+% =============================== 4 =========================================
+\section{Evaluations}
+\label{sec:eval}
+
+\subsection{How we tested}
+
+\textbf{Automated tests.} 173 tests run in about 13 seconds with
+\code{python -m pytest}. Unit tests cover the frame encoder and decoder
+(including frames split at every byte boundary and oversized or malformed
+frames), the manifest, the bitfield, the peer table, the rate limiter and the
+scheduler, whose rules are tested with a simulated clock. Integration tests
+start several complete peers in one process, connected over real TCP sockets
+on the loopback interface, and download a file under different conditions.
+
+\textbf{Multi-peer test bed.} For measurements we run each peer in its own
+Docker container on a bridge network. Every container has its own IP address
+and broadcasts reach all containers, so discovery and transfer behave as they
+do between separate machines. A script starts a fresh set of containers for
+each run, waits until every source is ready, runs the downloader, reads the
+timings from its event log, and \emph{independently} recomputes the SHA-256 of
+the downloaded file on the host and compares it with the source.
+
+\textbf{Parameters.} A 200~MB file of random data, 1~MiB chunks (200 chunks),
+and every peer's upload rate capped at 10~MB/s. The cap is essential: on one
+computer the links between containers are effectively unlimited, so a single
+source could saturate the downloader and more sources would show no benefit.
+Capping each peer's uplink reproduces the situation the project addresses.
+Each figure below is the median of three runs. All 42 downloads performed by
+the benchmark produced a file identical to the source.
+
+\textbf{Limits of the test bed.} All measurements were taken on one laptop
+(Apple Silicon, 10 cores, Docker Desktop). We also ran several peers as
+ordinary processes on that laptop, discovering each other over its real
+network interface. We did not measure between separate physical machines,
+where real network adapters and Wi-Fi would add variation.
+
+\subsection{Functionality testing}
+
+Table \ref{tab:functional} lists the functional tests and their results. F1 was
+run in the Docker test bed; F2 to F6 are automated tests, and F2 and F3 are
+also exercised by every benchmark run.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l L L@{}}
+\toprule
+ & \textbf{Test} & \textbf{Result} \\
+\midrule
+F1 & Four sources are started in containers with no addresses configured; a fifth peer runs \code{lanfd peers}.
+   & All four are listed with their addresses. The first peer is seen 0.5 to 3.1~ms after the discovery socket opens (median 1.0~ms). \\
+F2 & Peer A shares a file; peer B asks for it by name.
+   & B receives the file; its SHA-256 equals A's. \\
+F3 & One downloader, four sources.
+   & Chunks arrive from all four in parallel (50 chunks from each in a typical run). \\
+F4 & Downloader B is pointed only at downloader A, which is itself still downloading.
+   & B obtains every chunk from A, following A's \code{HAVE} messages; it never contacts the original source. \\
+F5 & A download is interrupted and the same command is run again.
+   & The partial file is re-verified and only the missing chunks are fetched. \\
+F6 & A file is requested by a prefix of its identifier; two different files share a name; the output file already exists; the file is empty.
+   & The prefix resolves to the file; the ambiguous name and the existing file are refused with a clear message; the empty file transfers. \\
+\bottomrule
+\end{tabularx}
+\caption{Functionality tests.}
+\label{tab:functional}
+\end{table}
+
+\subsection{Performance metrics}
+
+\textbf{Speed-up with more sources.} Download time falls almost in proportion
+to the number of sources (Figure \ref{fig:speedup}, Table \ref{tab:perf}).
+Four sources are 3.86 times faster than one, against an ideal of 4. The
+remaining gap is the fixed cost that does not shrink with more sources:
+discovery, fetching the manifest, and re-reading the whole file for the final
+verification.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Sources} & \textbf{Download time (s)} & \textbf{Throughput (MB/s)} & \textbf{Speed-up} \\
+\midrule
+1 & 20.25 &  9.9 & 1.00 \\
+2 & 10.35 & 19.4 & 1.96 \\
+4 &  5.24 & 38.6 & 3.86 \\
+\bottomrule
+\end{tabular}
+\caption{Download time for a 200~MB file, each source capped at 10~MB/s (median of 3 runs).}
+\label{tab:perf}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{minipage}{0.49\textwidth}
+    \includegraphics[width=\textwidth]{speedup.png}
+    \caption{Download time with 1, 2 and 4 sources.}
+    \label{fig:speedup}
+  \end{minipage}\hfill
+  \begin{minipage}{0.49\textwidth}
+    \includegraphics[width=\textwidth]{swarm.png}
+    \caption{Three simultaneous downloaders, one source.}
+    \label{fig:swarm}
+  \end{minipage}
+\end{figure}
+
+\textbf{The swarm effect.} This experiment is the motivation in miniature:
+one source and three downloaders that start together (Figure
+\ref{fig:swarm}). When each downloader may use only the source, as with an
+ordinary file server, the three share its 10~MB/s and all finish after
+60.2~s. When they are allowed to exchange chunks, all three finish after
+23.0~s, 2.6 times sooner. In one run each downloader received about 125 of
+its 200 chunks from the other two downloaders. The theoretical minimum is
+20~s, because every chunk must leave the source at least once. We do not
+reach it because downloaders choose chunks independently: the source served
+226 chunks for a 200-chunk file, so roughly a tenth of its capacity went to
+chunks that another downloader was already fetching.
+
+\textbf{Discovery latency.} With \code{DISCOVER}, a new peer hears its first
+announcement after about 1~ms. Without it, the worst case would be one
+announcement interval, 2~s.
+
+\subsection{Robustness testing}
+
+\textbf{What happens if a source disappears unexpectedly?} Four sources serve
+the file and one of them is made to crash, without closing its connections
+cleanly, after it has served 25 chunks, about 2.5~s into the download. The
+downloader sees the connection fail, returns that peer's outstanding requests
+to the pool, and the three remaining sources take them over (Figure
+\ref{fig:kill}). The download completes and verifies after 6.2~s, about one
+second more than with four healthy sources. The demo script does the same
+with \code{SIGKILL}.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.82\textwidth]{timeline_kill.png}
+  \caption{Chunk arrivals from each source. One source dies at 2.5~s; the
+  others continue and the file is verified.}
+  \label{fig:kill}
+\end{figure}
+
+\textbf{What happens if a peer sends wrong data?} One of four sources flips a
+byte in 20\% of the chunks it serves. In all three runs the downloader
+detected exactly three corrupt chunks by their hashes, fetched each one again
+from a different peer, and dropped the faulty source at its third strike. The
+output was identical to the source file; the download took 6.6~s.
+
+\textbf{What happens on a lossy network?} We dropped a fraction of all
+packets on every peer with \code{tc netem} (Figure \ref{fig:loss}). With 1\%
+loss the download time barely changes (5.4~s against 5.2~s). With 5\% loss it
+rises to 12.8~s and varies more from run to run (11.9 to 14.8~s), as TCP
+retransmits and reduces its sending rate. Every run completed and verified.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=0.56\textwidth]{loss.png}
+  \caption{Download time from four sources under packet loss.}
+  \label{fig:loss}
+\end{figure}
+
+\textbf{Further failure cases} are covered by automated tests (Table \ref{tab:robust}).
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L L@{}}
+\toprule
+\textbf{Failure} & \textbf{Observed behaviour} \\
+\midrule
+A peer accepts requests but never answers. &
+  Its requests time out after the silence period and are reassigned; after three timeouts the peer is dropped and the download completes from the others. \\
+The only source dies. &
+  The download stops with the message ``stalled: no reachable peer has the missing chunks'' and keeps the partial file for a later resume. \\
+Nobody on the network has the requested file. &
+  A clear error after the discovery timeout; no hang. \\
+Malformed input: oversized or garbled frames, invalid JSON, wrong field types, malformed broadcast datagrams. &
+  The connection is closed or the datagram dropped; the peer keeps running. \\
+The local disk cannot be written. &
+  The download stops with a clear error and no peer is blamed. \\
+More than 16 clients connect to one server. &
+  The extra clients receive \code{ERROR BUSY} and retry later. \\
+\bottomrule
+\end{tabularx}
+\caption{Additional robustness tests.}
+\label{tab:robust}
+\end{table}
+
+\subsection{Limitations}
+
+\begin{itemize}
+  \item \textbf{One subnet only.} Broadcast does not cross routers. Networks
+        that block traffic between clients, as many campus Wi-Fi networks do,
+        prevent discovery altogether.
+  \item \textbf{No encryption or authentication.} Hashes guarantee that the
+        file received is the file identified, but anyone on the LAN can read
+        the traffic and download what is shared.
+  \item \textbf{A lone corrupting source cannot be worked around.} A chunk is
+        never requested twice from the peer that corrupted it, so if that
+        peer is the only source the download ends with an error.
+  \item \textbf{No coordination between downloaders}, which costs about a
+        tenth of the source's capacity in the swarm experiment.
+\end{itemize}
+
+% =============================== 5 =========================================
+\section{Compile and Usage Explanation}
+
+The complete guide, including troubleshooting for firewalls and Wi-Fi, is the
+\code{README.md} file submitted with the source code. The essential steps are
+repeated here. All commands are run from the top directory of the source
+tree.
+
+\subsection*{Requirements and compilation}
+
+\begin{itemize}
+  \item Python 3.11 or newer. The application uses only the standard library.
+  \item \textbf{There is nothing to compile or install.} The program runs
+        directly from the source tree with \code{python -m lanfiledrop}. (On
+        systems where the interpreter is named \code{python3}, type that
+        instead. Optionally, \code{pip install .} adds an equivalent
+        \code{lanfd} command.)
+  \item Only for the tests and charts: \code{pip install pytest matplotlib}.
+        Only for the multi-peer demo and benchmarks: Docker with the Compose
+        plugin.
+\end{itemize}
+
+\subsection*{Step 1: share a file (terminal 1)}
+
+\begin{lstlisting}
+python -m lanfiledrop seed path/to/file.zip
+\end{lstlisting}
+
+The program prints the file's identifier and keeps serving until Ctrl-C.
+
+\subsection*{Step 2: find and download it (terminal 2, or another computer on the same network)}
+
+\begin{lstlisting}
+python -m lanfiledrop peers
+python -m lanfiledrop get file.zip --out downloads
+\end{lstlisting}
+
+\code{peers} lists the peers found and their files. \code{get} downloads the
+file, shows live progress with the number of chunks received from each
+source, verifies it, and then keeps sharing it until Ctrl-C. Add
+\code{--exit-when-done} to exit after the download. If the operating system
+asks whether Python may accept incoming connections, allow it.
+
+\subsection*{Step 3: see several sources at work}
+
+On one computer the disk is the only limit, so give each source an upload cap
+to make the effect visible. Start two or more sources of the same file, each
+in its own terminal, then download:
+
+\begin{lstlisting}
+python -m lanfiledrop seed path/to/file.zip --upload-limit 5MB
+python -m lanfiledrop get file.zip --out downloads
+\end{lstlisting}
+
+\subsection*{Step 4: the demonstrations (Docker)}
+
+\begin{lstlisting}
+mkdir -p bench/data
+head -c 209715200 /dev/urandom > bench/data/testfile.bin    # 200 MB test file
+demo/kill_peer.sh        # a source is killed in the middle of the download
+demo/corrupt_peer.sh     # a source serves corrupted chunks
+\end{lstlisting}
+
+Each script starts four sources, runs a download with live progress, and
+finishes by comparing the SHA-256 of the result with the source. Both accept
+\code{--local} to run the peers as ordinary processes without Docker.
+
+\subsection*{Step 5: tests and benchmarks}
+
+\begin{lstlisting}
+python -m pytest              # 173 tests, about 13 seconds
+python bench/run_bench.py     # all experiments, about 15 minutes, needs Docker
+python bench/plot.py          # draws the charts into bench/
+\end{lstlisting}
+
+Results are written to \code{bench/results.csv}, one row per download.
+
+\begin{minipage}{\textwidth}
+\subsection*{Command reference}
+
+\begin{lstlisting}
+lanfd seed <path> [--port 50001] [--upload-limit 10MB] [--chunk-size 1MB]
+lanfd get <name|file_id> [--out DIR] [--max-peers 8] [--pipeline 4]
+          [--policy rarest|random] [--timeout 30] [--exit-when-done]
+          [--port 50001] [--upload-limit 10MB]
+lanfd peers [--wait 3]
+
+Global options:   --bcast-addr ADDR   --disc-port PORT   --log FILE   -v
+Fault injection:  --corrupt-rate P    --die-after N      (seed and get)
+\end{lstlisting}
+\end{minipage}
+
+If \code{peers} finds nothing on Wi-Fi, the network is probably blocking
+traffic between clients; use a phone hotspot, a wired switch, or the Docker
+demonstration. The README lists further remedies.
+
+\end{document}
