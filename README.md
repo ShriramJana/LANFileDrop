@@ -4,7 +4,7 @@ Peer-to-peer file sharing over a local network, with no server and no internet r
 Peers find each other by UDP broadcast, and every machine that holds a chunk of a file becomes a source for it.
 
 **Course:** CS 4390 Computer Networks, Fall 2026 (final project)
-**Team:** _add team member names here_
+**Team:** Atharva Thombara, Akshay Citigori, Saharsh Vaka, Shriram Janardhan
 
 ---
 
@@ -308,7 +308,6 @@ docs/             protocol.md, architecture.png (and the script that draws it)
 tests/            Unit and integration tests
 report/           Project report (PDF) and its LaTeX source
 slides/           Presentation slides (PowerPoint and PDF)
-PRD.md            Project requirements
 ```
 
 ## 10. Evaluation results
